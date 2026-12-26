@@ -1,0 +1,40 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sairo_mobile/core/api_error.dart';
+
+void main() {
+  test('서버 오류 본문을 코드·추적 번호·필드 오류로 읽는다', () {
+    final error = ApiError.fromResponse(400, {
+      'code': 'INVALID_REQUEST',
+      'message': '요청 형식이 올바르지 않습니다.',
+      'traceId': 'abc',
+      'retryable': false,
+      'fieldErrors': [
+        {'field': 'legalNoticeConfirmation', 'code': 'REQUIRED', 'message': 'x'},
+      ],
+    });
+    expect(error.code, 'INVALID_REQUEST');
+    expect(error.traceId, 'abc');
+    expect(error.retryable, false);
+    expect(error.fieldErrors.single.field, 'legalNoticeConfirmation');
+    expect(error.fieldErrors.single.code, 'REQUIRED');
+  });
+
+  test('본문이 없거나 형식이 달라도 코드 UNKNOWN으로 안전하게 읽는다', () {
+    final error = ApiError.fromResponse(502, '<html>');
+    expect(error.code, 'UNKNOWN');
+    expect(error.statusCode, 502);
+  });
+
+  test('고지 문구 변경 409와 요청 제한 429를 구분한다', () {
+    expect(ApiError.fromResponse(409, {'code': 'LEGAL_NOTICE_STALE'}).isLegalNoticeStale, true);
+    expect(ApiError.fromResponse(429, {'code': 'RATE_LIMITED', 'retryAfterSeconds': 5}).isRateLimited, true);
+    expect(ApiError.fromResponse(429, {'code': 'RATE_LIMITED', 'retryAfterSeconds': 5}).retryAfterSeconds, 5);
+  });
+
+  test('쓰기 오류는 4xx면 저장 안 됨, 5xx나 시간 초과면 결과 미확정이다', () {
+    expect(ApiError.fromResponse(400, {'code': 'INVALID_REQUEST'}).writeOutcome(), SaveOutcome.notSaved);
+    expect(ApiError.fromResponse(409, {'code': 'X'}).writeOutcome(), SaveOutcome.notSaved);
+    expect(ApiError.fromResponse(503, {'code': 'SERVICE_UNAVAILABLE'}).writeOutcome(), SaveOutcome.unknown);
+    expect(ApiError.fromResponse(408, null).writeOutcome(), SaveOutcome.unknown);
+  });
+}

@@ -34,6 +34,14 @@ class ApiClient {
   static const xsrfHeaderName = 'X-XSRF-TOKEN';
   static const idempotencyHeaderName = 'Idempotency-Key';
 
+  static bool _isRelativePath(String path) {
+    if (!path.startsWith('/') || path.startsWith('//')) {
+      return false;
+    }
+    final uri = Uri.tryParse(path);
+    return uri != null && !uri.hasScheme && !uri.hasAuthority;
+  }
+
   Future<String?> _xsrfToken() async {
     final cookies = await cookieJar.loadForRequest(
       Uri.parse(dio.options.baseUrl),
@@ -54,6 +62,9 @@ class ApiClient {
     String? idempotencyKey,
     String? ifMatch,
   }) async {
+    if (!_isRelativePath(path)) {
+      throw ArgumentError.value(path, 'path', '서버 상대 경로만 보낼 수 있습니다.');
+    }
     final headers = <String, dynamic>{};
     final isWrite = method.toUpperCase() != 'GET';
     if (isWrite) {
@@ -64,6 +75,8 @@ class ApiClient {
       final kind = WritePolicy.classify(method, path);
       if (kind == WriteKind.idempotentCreate) {
         headers[idempotencyHeaderName] = idempotencyKey ?? _keys.newKey();
+      } else {
+        headers[idempotencyHeaderName] = null;
       }
       if (ifMatch != null) {
         headers['If-Match'] = ifMatch;

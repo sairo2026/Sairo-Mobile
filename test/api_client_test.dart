@@ -103,4 +103,40 @@ void main() {
 
     expect(adapter.last?.headers.containsKey('Idempotency-Key'), false);
   });
+
+  test('절대 주소나 다른 호스트를 가리키는 경로는 보내지 않고 거절한다', () async {
+    final adapter = _FakeAdapter((_) async => _json(200, '{}'));
+    final dio = Dio(BaseOptions(baseUrl: 'https://example.invalid'))
+      ..httpClientAdapter = adapter;
+    final client = ApiClient(baseUrl: 'https://example.invalid', dio: dio);
+
+    for (final path in [
+      'https://other.invalid/api/customers',
+      '//other.invalid/api/customers',
+      'api/customers',
+      '',
+    ]) {
+      expect(
+        () => client.send('POST', path, data: {}),
+        throwsArgumentError,
+        reason: path,
+      );
+    }
+    expect(adapter.last, isNull);
+  });
+
+  test('주입된 Dio에 기본 Idempotency-Key 헤더가 있어도 비대상 경로에는 나가지 않는다', () async {
+    final adapter = _FakeAdapter((_) async => _json(200, '{}'));
+    final dio = Dio(
+      BaseOptions(
+        baseUrl: 'https://example.invalid',
+        headers: {'Idempotency-Key': 'inherited'},
+      ),
+    )..httpClientAdapter = adapter;
+    final client = ApiClient(baseUrl: 'https://example.invalid', dio: dio);
+
+    await client.send('POST', '/api/subscriptions/retry-payment', data: {});
+
+    expect(adapter.last?.headers['Idempotency-Key'], isNull);
+  });
 }

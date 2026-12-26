@@ -285,21 +285,286 @@ void main() {
           roleGroup: group,
         );
 
-    test('모든 상태·역할에서 웹 이용 안내가 붙고 앱 제공 약속은 없다', () {
+    test('어느 상태·역할에서도 앱 제공 약속이나 사실과 다른 안내가 없다', () {
       for (final condition in [...AccessCondition.values, null]) {
         for (final group in ['OWNER', 'STAFF', null]) {
           final notice = AccessNotice.of(session(condition, group));
           final text = '${notice.title} ${notice.description}';
-          expect(
-            notice.description,
-            endsWith('업무 기능은 사이로 웹(PC·모바일 브라우저)에서 이용할 수 있습니다.'),
-            reason: '$condition $group',
-          );
           expect(text, isNot(contains('업무 화면을 사용할 수 있')), reason: text);
           expect(text, isNot(contains('곧')), reason: text);
           expect(text, isNot(contains('예정')), reason: text);
         }
       }
+    });
+
+    // 상태 × 역할별 기대 문구. 웹 이용 안내(webNote)는 웹에서 실제로 할 일이 있는 상태에만 붙는다.
+    // 접근이 끝난 상태(REMOVED, RETURN_EXPIRED)와 웹에서도 기다리는 것 외에 할 일이 없는 직원 대기
+    // 상태에는 붙지 않는다.
+    final rows = <({
+      AccessCondition? condition,
+      String? group,
+      String title,
+      String? web,
+      String? extra,
+      String? reason,
+      String? removal,
+    })>[
+      for (final g in ['OWNER', 'STAFF', null])
+        (
+          condition: AccessCondition.active,
+          group: g,
+          title: '업무는 사이로 웹에서 이용해 주세요',
+          web: '업무 기능은 사이로 웹(PC·모바일 브라우저)에서 이용할 수 있습니다.',
+          extra: null,
+          reason: null,
+          removal: null,
+        ),
+      for (final g in ['OWNER', 'STAFF', null])
+        (
+          condition: AccessCondition.preVerification,
+          group: g,
+          title: '사무소 설정이 필요합니다',
+          web: '사무소 만들기와 참여 요청은 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.',
+          extra: null,
+          reason: null,
+          removal: null,
+        ),
+      (
+        condition: AccessCondition.officeUnderReview,
+        group: 'OWNER',
+        title: '사무소 인증을 심사하고 있습니다',
+        web: '심사 상태 확인은 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.',
+        extra: null,
+        reason: null,
+        removal: null,
+      ),
+      for (final g in ['STAFF', null])
+        (
+          condition: AccessCondition.officeUnderReview,
+          group: g,
+          title: '사무소 인증을 심사하고 있습니다',
+          web: null,
+          extra: null,
+          reason: null,
+          removal: null,
+        ),
+      (
+        condition: AccessCondition.verifiedUnpaid,
+        group: 'OWNER',
+        title: '사무소 이용 시작이 필요합니다',
+        web: '이용 시작은 사이로 웹(PC·모바일 브라우저)의 구독·결제에서 할 수 있습니다.',
+        extra: null,
+        reason: null,
+        removal: null,
+      ),
+      for (final g in ['STAFF', null])
+        (
+          condition: AccessCondition.verifiedUnpaid,
+          group: g,
+          title: '대표의 이용 시작을 기다리고 있습니다',
+          web: null,
+          extra: null,
+          reason: null,
+          removal: null,
+        ),
+      (
+        condition: AccessCondition.paymentOverdue,
+        group: 'OWNER',
+        title: '결제가 지연되어 읽기만 가능합니다',
+        web: '기존 내용 조회와 결제는 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.',
+        extra: null,
+        reason: null,
+        removal: null,
+      ),
+      for (final g in ['STAFF', null])
+        (
+          condition: AccessCondition.paymentOverdue,
+          group: g,
+          title: '결제가 지연되어 읽기만 가능합니다',
+          web: '기존 내용 조회는 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.',
+          extra: null,
+          reason: null,
+          removal: null,
+        ),
+      (
+        condition: AccessCondition.authRevoked,
+        group: 'OWNER',
+        title: '사무소 인증이 회수되어 접근이 제한되었습니다',
+        web: '인증 소명과 구독·결제는 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.',
+        extra: null,
+        reason: 'REVOKED',
+        removal: null,
+      ),
+      (
+        condition: AccessCondition.authRevoked,
+        group: 'OWNER',
+        title: '재인증이 중단되어 접근이 제한되었습니다',
+        web: '인증 소명과 구독·결제는 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.',
+        extra: null,
+        reason: 'REVERIFICATION_SUSPENDED',
+        removal: null,
+      ),
+      for (final g in ['STAFF', null])
+        (
+          condition: AccessCondition.authRevoked,
+          group: g,
+          title: '사무소 인증이 회수되어 접근이 제한되었습니다',
+          web: null,
+          extra: '대표가 인증을 정리할 때까지 사무소 데이터를 볼 수 없습니다.',
+          reason: 'REVOKED',
+          removal: null,
+        ),
+      for (final g in ['OWNER', 'STAFF', null])
+        for (final r in {
+          'RESIGNED': '사무소에서 나가셨습니다',
+          'REMOVED': '사무소에서 내보내졌습니다',
+          'SUSPENDED': '사무소 접근이 정지되었습니다',
+        }.entries)
+          (
+            condition: AccessCondition.removed,
+            group: g,
+            title: r.value,
+            web: null,
+            extra: '이전 사무소 데이터는 더 이상 볼 수 없습니다.',
+            reason: null,
+            removal: r.key,
+          ),
+      for (final g in ['OWNER', 'STAFF', null])
+        (
+          condition: AccessCondition.returnExpired,
+          group: g,
+          title: '데이터 반환 기간이 끝났습니다',
+          web: null,
+          extra: '사무소 업무 데이터에는 더 이상 접근할 수 없습니다.',
+          reason: null,
+          removal: null,
+        ),
+      (
+        condition: null,
+        group: null,
+        title: '계정 상태를 확인했습니다',
+        web: null,
+        extra: '이 앱에서 아직 표시하지 못하는 상태입니다.',
+        reason: null,
+        removal: null,
+      ),
+    ];
+
+    for (final row in rows) {
+      test('${row.condition?.wire ?? '알 수 없는 상태'} / ${row.group ?? '역할 없음'}'
+          '${row.reason != null ? ' / ${row.reason}' : ''}'
+          '${row.removal != null ? ' / ${row.removal}' : ''}', () {
+        final notice = AccessNotice.of(
+          SessionInfo(
+            userId: 1,
+            displayName: '김하나',
+            accessCondition: row.condition,
+            roleGroup: row.group,
+            restrictionReason: row.reason,
+            removalReason: row.removal,
+          ),
+        );
+        expect(notice.title, row.title);
+        expect(notice.webNote, row.web);
+        if (row.web == null) {
+          expect(notice.description, isNot(contains('사이로 웹')));
+        } else {
+          expect(notice.description, endsWith(row.web!));
+        }
+        if (row.extra != null) {
+          expect(notice.description, contains(row.extra!));
+        }
+        // 구독이 끝난 반환 기간 안내와 섞이지 않는다.
+        expect(notice.title, isNot(contains('반환 기간입니다')));
+      });
+    }
+
+    test('PAYMENT_OVERDUE는 returnPeriodEndsAt이 있어야 반환 기간 안내가 된다(KST 날짜)', () {
+      // 2027-01-25 15:30 UTC = 2027-01-26 00:30 KST
+      final ends = DateTime.utc(2027, 1, 25, 15, 30);
+      for (final g in ['OWNER', 'STAFF', null]) {
+        final notice = AccessNotice.of(
+          SessionInfo(
+            userId: 1,
+            displayName: '김하나',
+            accessCondition: AccessCondition.paymentOverdue,
+            roleGroup: g,
+            returnPeriodEndsAt: ends,
+          ),
+        );
+        expect(notice.title, '구독이 종료되어 데이터 반환 기간입니다');
+        expect(notice.description, contains('2027년 1월 26일까지'));
+        expect(notice.description, isNot(contains('결제가 지연')));
+        expect(notice.description, isNot(contains('결제는')));
+        expect(
+          notice.description,
+          endsWith('조회와 허용된 내보내기는 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.'),
+        );
+      }
+    });
+
+    test('날짜는 UTC가 아니라 KST 기준으로 쓴다', () {
+      expect(formatKstDate(DateTime.utc(2027, 1, 25, 14, 59, 59)), '2027년 1월 25일');
+      expect(formatKstDate(DateTime.utc(2027, 1, 25, 15)), '2027년 1월 26일');
+      expect(formatKstDate(DateTime.utc(2026, 12, 31, 15)), '2027년 1월 1일');
+    });
+
+    test('세션 응답의 returnPeriodEndsAt·사유 필드를 읽는다', () {
+      const me = {'userId': 1, 'displayName': '김하나'};
+      final withEnd = SessionInfo.fromResponses({
+        'accessCondition': 'PAYMENT_OVERDUE',
+        'roleGroup': 'OWNER',
+        'returnPeriodEndsAt': '2027-01-26T09:30:00+09:00',
+      }, me);
+      expect(withEnd.returnPeriodEndsAt, DateTime.utc(2027, 1, 26, 0, 30));
+
+      final without = SessionInfo.fromResponses({
+        'accessCondition': 'PAYMENT_OVERDUE',
+        'returnPeriodEndsAt': null,
+        'restrictionReason': 'REVOKED',
+        'removalReason': 'RESIGNED',
+      }, me);
+      expect(without.returnPeriodEndsAt, isNull);
+      expect(without.restrictionReason, 'REVOKED');
+      expect(without.removalReason, 'RESIGNED');
+
+      expect(
+        () => SessionInfo.fromResponses({
+          'accessCondition': 'PAYMENT_OVERDUE',
+          'returnPeriodEndsAt': 'not-a-date',
+        }, me),
+        throwsA(isA<ApiError>().having((e) => e.isContractError, 'contract', true)),
+      );
+    });
+
+    testWidgets('로그인 뒤 홈: 구독 종료 후 반환 기간 계정은 미납이 아니라 반환 기간으로 안내한다', (tester) async {
+      server.context = {
+        'accessCondition': 'PAYMENT_OVERDUE',
+        'officeName': '가나다 공인중개사사무소',
+        'roleGroup': 'OWNER',
+        'returnPeriodEndsAt': '2027-01-26T09:30:00+09:00',
+      };
+      await tester.pumpWidget(SairoApp(client: client));
+      await settle(tester);
+      await submit(tester);
+
+      expect(find.text('구독이 종료되어 데이터 반환 기간입니다'), findsOneWidget);
+      expect(find.textContaining('2027년 1월 26일까지'), findsOneWidget);
+      expect(find.text('결제가 지연되어 읽기만 가능합니다'), findsNothing);
+    });
+
+    testWidgets('로그인 뒤 홈: 반환 기간이 아닌 PAYMENT_OVERDUE는 미납 안내다', (tester) async {
+      server.context = {
+        'accessCondition': 'PAYMENT_OVERDUE',
+        'officeName': '가나다 공인중개사사무소',
+        'roleGroup': 'STAFF',
+      };
+      await tester.pumpWidget(SairoApp(client: client));
+      await settle(tester);
+      await submit(tester);
+
+      expect(find.text('결제가 지연되어 읽기만 가능합니다'), findsOneWidget);
+      expect(find.textContaining('데이터 반환 기간'), findsNothing);
     });
 
     testWidgets('업무 가능(ACTIVE) 계정의 홈에도 웹 이용 안내가 보인다', (tester) async {

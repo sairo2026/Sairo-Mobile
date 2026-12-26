@@ -33,6 +33,9 @@ class SessionInfo {
     required this.accessCondition,
     this.officeName,
     this.roleGroup,
+    this.returnPeriodEndsAt,
+    this.restrictionReason,
+    this.removalReason,
   });
 
   final int userId;
@@ -42,6 +45,16 @@ class SessionInfo {
   final AccessCondition? accessCondition;
   final String? officeName;
   final String? roleGroup;
+
+  /// 구독이 끝난 뒤 데이터 반환 기간의 종료 시각(UTC). 서버는 이 값이 있을 때만 `PAYMENT_OVERDUE`를
+  /// "구독 종료 후 반환 기간"으로 쓴다. 없으면 같은 상태가 미납 제한이다.
+  final DateTime? returnPeriodEndsAt;
+
+  /// `AUTH_REVOKED`의 구분(`REVOKED`·`REVERIFICATION_SUSPENDED`).
+  final String? restrictionReason;
+
+  /// `REMOVED`의 구분(`RESIGNED`·`REMOVED`·`SUSPENDED`).
+  final String? removalReason;
 
   /// 고객에게 보이는 역할 묶음(대표/직원). 서버 코드를 그대로 보이지 않는다.
   String? get roleLabel => switch (roleGroup) {
@@ -67,6 +80,16 @@ class SessionInfo {
     }
     final office = context['officeName'];
     final group = context['roleGroup'];
+    final returnEnds = context['returnPeriodEndsAt'];
+    DateTime? returnEndsAt;
+    if (returnEnds is String && returnEnds.isNotEmpty) {
+      returnEndsAt = DateTime.tryParse(returnEnds)?.toUtc();
+      if (returnEndsAt == null) {
+        throw ApiError.contract();
+      }
+    }
+    final restriction = context['restrictionReason'];
+    final removal = context['removalReason'];
     return SessionInfo(
       userId: userId.toInt(),
       displayName: name.trim(),
@@ -75,6 +98,9 @@ class SessionInfo {
           ? office.trim()
           : null,
       roleGroup: group is String ? group : null,
+      returnPeriodEndsAt: returnEndsAt,
+      restrictionReason: restriction is String ? restriction : null,
+      removalReason: removal is String ? removal : null,
     );
   }
 }

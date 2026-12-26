@@ -20,3 +20,10 @@
 
 - 2026-12-26 저장소 생성(빈 저장소). 앱 프로젝트는 아직 만들지 않았습니다.
 - 기준 문서(회사 문서 저장소 `Sairo-docs`, 비공개): 결정로그 SD-113(모바일 앱 방향), SD-129(저장소 분리 원칙), 최종통합본 D01.
+
+## 서버 API 계층
+
+- `lib/core/api_client.dart`: 쿠키 세션과 `X-XSRF-TOKEN` 처리, 쓰기 요청 헤더
+- `lib/core/api_error.dart`: 서버 오류 본문 읽기, 쓰기 오류의 저장 여부 분류
+- `lib/core/write_policy.dart`: `Idempotency-Key`와 자동 재시도 허용 범위
+- `docs/api-contract.md`: 서버 API 연동 계약과 열린 질문

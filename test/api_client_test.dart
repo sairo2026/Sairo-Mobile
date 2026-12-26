@@ -101,7 +101,7 @@ void main() {
       idempotencyKey: 'ignored',
     );
 
-    expect(adapter.last?.headers.containsKey('Idempotency-Key'), false);
+    expect(adapter.last?.headers['Idempotency-Key'], isNull);
   });
 
   test('절대 주소나 다른 호스트를 가리키는 경로는 보내지 않고 거절한다', () async {

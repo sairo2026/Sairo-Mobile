@@ -139,4 +139,25 @@ void main() {
 
     expect(adapter.last?.headers['Idempotency-Key'], isNull);
   });
+
+  test('쓰기 요청은 리다이렉트를 따라가지 않고 3xx를 오류로 돌려준다', () async {
+    final adapter = _FakeAdapter(
+      (_) async => ResponseBody.fromString(
+        '',
+        307,
+        headers: {
+          'location': ['https://other.invalid/steal'],
+        },
+      ),
+    );
+    final dio = Dio(BaseOptions(baseUrl: 'https://example.invalid'))
+      ..httpClientAdapter = adapter;
+    final client = ApiClient(baseUrl: 'https://example.invalid', dio: dio);
+
+    await expectLater(
+      client.send('POST', '/api/customers', data: {}),
+      throwsA(isA<ApiError>().having((e) => e.statusCode, 'statusCode', 307)),
+    );
+    expect(adapter.last?.followRedirects, false);
+  });
 }

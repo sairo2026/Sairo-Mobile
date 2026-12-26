@@ -6,11 +6,17 @@ class FieldError {
   final String? message;
 
   factory FieldError.fromJson(Map<String, dynamic> json) => FieldError(
-        field: json['field'] as String? ?? '',
-        code: json['code'] as String? ?? '',
-        message: json['message'] as String?,
+        field: _string(json['field']) ?? '',
+        code: _string(json['code']) ?? '',
+        message: _string(json['message']),
       );
 }
+
+String? _string(Object? value) => value is String ? value : null;
+
+bool? _bool(Object? value) => value is bool ? value : null;
+
+int? _int(Object? value) => value is num ? value.toInt() : null;
 
 enum SaveOutcome { notSaved, unknown }
 
@@ -38,11 +44,11 @@ class ApiError implements Exception {
       final fields = body['fieldErrors'];
       return ApiError(
         statusCode: statusCode,
-        code: body['code'] as String? ?? 'UNKNOWN',
-        message: body['message'] as String? ?? '',
-        traceId: body['traceId'] as String?,
-        retryable: body['retryable'] as bool?,
-        retryAfterSeconds: (body['retryAfterSeconds'] as num?)?.toInt(),
+        code: _string(body['code']) ?? 'UNKNOWN',
+        message: _string(body['message']) ?? '',
+        traceId: _string(body['traceId']),
+        retryable: _bool(body['retryable']),
+        retryAfterSeconds: _int(body['retryAfterSeconds']),
         fieldErrors: fields is List
             ? fields
                 .whereType<Map<String, dynamic>>()

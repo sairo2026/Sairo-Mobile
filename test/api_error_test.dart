@@ -44,4 +44,33 @@ void main() {
     expect(error.code, 'NETWORK_ERROR');
     expect(error.writeOutcome(), SaveOutcome.unknown);
   });
+
+  test('오류 본문의 값 모양이 예상과 달라도 상태만으로 분류한다', () {
+    final error = ApiError.fromResponse(503, {
+      'code': 503,
+      'message': ['x'],
+      'traceId': 7,
+      'retryable': 'yes',
+      'retryAfterSeconds': 'soon',
+      'fieldErrors': 'oops',
+    });
+    expect(error.code, 'UNKNOWN');
+    expect(error.message, '');
+    expect(error.traceId, isNull);
+    expect(error.retryable, isNull);
+    expect(error.retryAfterSeconds, isNull);
+    expect(error.fieldErrors, isEmpty);
+    expect(error.writeOutcome(), SaveOutcome.unknown);
+
+    final mixed = ApiError.fromResponse(400, {
+      'code': 'INVALID_REQUEST',
+      'fieldErrors': [
+        {'field': 1, 'code': 2, 'message': 3},
+        'bad',
+      ],
+    });
+    expect(mixed.fieldErrors.length, 1);
+    expect(mixed.fieldErrors.single.field, '');
+    expect(mixed.writeOutcome(), SaveOutcome.notSaved);
+  });
 }

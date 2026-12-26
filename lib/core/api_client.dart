@@ -92,6 +92,7 @@ class ApiClient {
           method: method.toUpperCase(),
           headers: headers,
           validateStatus: (_) => true,
+          followRedirects: false,
         ),
       );
     } on DioException catch (error) {

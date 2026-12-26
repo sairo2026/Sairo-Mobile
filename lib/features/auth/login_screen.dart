@@ -113,7 +113,10 @@ class _LoginScreenState extends State<LoginScreen> {
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
+              // 입력 칸이 사라져도(로그인 성공 포함) 운영체제에 비밀번호 저장을 요청하지 않는다.
+              // 사용자가 비밀번호 관리자에서 직접 골라 채우는 것은 막지 않는다.
               child: AutofillGroup(
+                onDisposeAction: AutofillContextAction.cancel,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

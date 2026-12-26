@@ -37,6 +37,10 @@ class AuthController extends ChangeNotifier {
   ApiError? _loadError;
   String _lastEmail = '';
   bool _busy = false;
+  bool _loggingOut = false;
+
+  /// 로그아웃·로그인을 시작할 때마다 올린다. 이전 세대에 시작한 세션 조회 결과는 버린다.
+  int _generation = 0;
   bool _disposed = false;
 
   AuthStatus get status => _status;
@@ -63,13 +67,20 @@ class AuthController extends ChangeNotifier {
 
   /// 앱을 열 때 세션을 확인한다. 쿠키가 없으면 곧바로 로그인 화면으로 간다.
   Future<void> restore() async {
+    if (_loggingOut) {
+      return;
+    }
     _set(AuthStatus.restoring);
     await _loadSession(afterLogin: false);
   }
 
   Future<void> _loadSession({required bool afterLogin}) async {
+    final generation = ++_generation;
     try {
       final info = await _repository.fetchSession();
+      if (generation != _generation) {
+        return;
+      }
       _session = info;
       _loadError = null;
       _notice = null;
@@ -78,6 +89,9 @@ class AuthController extends ChangeNotifier {
       }
       _set(AuthStatus.signedIn);
     } on ApiError catch (error) {
+      if (generation != _generation) {
+        return;
+      }
       if (error.isSessionExpired && !afterLogin) {
         _session = null;
         _set(AuthStatus.signedOut);
@@ -89,6 +103,9 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> retryLoad() async {
+    if (_loggingOut) {
+      return;
+    }
     _set(AuthStatus.restoring);
     await _loadSession(afterLogin: false);
   }
@@ -132,6 +149,8 @@ class AuthController extends ChangeNotifier {
       return;
     }
     _busy = true;
+    _loggingOut = true;
+    _generation++;
     notifyListeners();
     var confirmed = true;
     try {
@@ -140,7 +159,10 @@ class AuthController extends ChangeNotifier {
       confirmed = error.isSessionExpired;
     }
     await _repository.clearLocalSession();
+    _generation++;
+    _loggingOut = false;
     _busy = false;
+    _lastEmail = '';
     _session = null;
     _suspended = null;
     _loadError = null;

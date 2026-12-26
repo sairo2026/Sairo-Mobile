@@ -13,7 +13,7 @@ import 'theme.dart';
 const apiBaseUrl = String.fromEnvironment('API_BASE_URL');
 
 class SairoApp extends StatelessWidget {
-  /// [client]가 없으면(서버 주소를 넣지 않은 빌드) 안내 화면만 보인다.
+  /// [client]가 없으면(서버 주소가 없거나 https가 아닌 빌드) 요청을 만들지 않고 안내 화면만 보인다.
   const SairoApp({super.key, this.client});
 
   final ApiClient? client;
@@ -44,7 +44,10 @@ class _ConfigMissingScreen extends StatelessWidget {
             children: [
               Text('사이로', key: Key('app-title')),
               SizedBox(height: 8),
-              Text('이 앱에는 서버 주소가 설정되지 않았습니다.', textAlign: TextAlign.center),
+              Text(
+                '서버 주소가 설정되지 않았거나 안전하지 않은 주소(https가 아님)라 시작하지 않았습니다.',
+                textAlign: TextAlign.center,
+              ),
             ],
           ),
         ),
@@ -106,7 +109,7 @@ class _AuthGateState extends State<AuthGate> {
         return Scaffold(
           body: ErrorView(
             error: _controller.loadError!,
-            onRetry: _controller.retryLoad,
+            onRetry: _controller.busy ? null : _controller.retryLoad,
             secondaryLabel: '로그아웃',
             onSecondary: _controller.busy ? null : _controller.signOut,
           ),

@@ -4,16 +4,33 @@ import 'dart:convert';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
+import 'package:flutter/foundation.dart' show kReleaseMode;
 
 import 'api_error.dart';
 import 'write_policy.dart';
 
+/// 서버 주소가 자격 증명을 보내도 되는 주소인지 판정한다. https만 허용하고,
+/// 개발 중(릴리스가 아닐 때)에는 같은 기기·에뮬레이터를 가리키는 호스트의 http만 예외로 둔다.
+bool isAllowedBaseUrl(String baseUrl, {bool release = kReleaseMode}) {
+  final uri = Uri.tryParse(baseUrl);
+  if (uri == null || !uri.hasAuthority || uri.host.isEmpty) {
+    return false;
+  }
+  if (uri.scheme == 'https') {
+    return true;
+  }
+  const devHosts = {'localhost', '127.0.0.1', '10.0.2.2'};
+  return uri.scheme == 'http' && !release && devHosts.contains(uri.host);
+}
+
 class ApiClient {
+  /// 허용되지 않는 주소면 요청을 만들기 전에 [ArgumentError]를 던진다(비밀번호가 평문으로 나가지 않게).
   ApiClient({
     required String baseUrl,
     CookieJar? cookieJar,
     IdempotencyKeys? keys,
     Dio? dio,
+    bool release = kReleaseMode,
   })  : cookieJar = cookieJar ?? CookieJar(),
         _keys = keys ?? IdempotencyKeys(),
         dio = dio ??
@@ -26,6 +43,13 @@ class ApiClient {
                 headers: const {'Accept': 'application/json'},
               ),
             ) {
+    if (!isAllowedBaseUrl(this.dio.options.baseUrl, release: release)) {
+      throw ArgumentError.value(
+        this.dio.options.baseUrl,
+        'baseUrl',
+        'https 주소만 쓸 수 있습니다.',
+      );
+    }
     this.dio.interceptors.add(CookieManager(this.cookieJar));
   }
 
@@ -117,6 +141,7 @@ class ApiClient {
         _ => NetworkKind.other,
       };
 
+  /// [requireXsrf]가 true인 쓰기 요청은 XSRF 쿠키를 얻지 못하면 보내지 않고 연결 오류로 처리한다.
   /// [reportSessionExpiry]가 true면 401 UNAUTHENTICATED를 [sessionExpired]로 알린다.
   /// 로그인 여부를 직접 묻는 호출(시작 시 세션 확인, 로그인, 로그아웃)은 false로 보내 호출자가 해석한다.
   Future<Response<dynamic>> send(
@@ -127,6 +152,7 @@ class ApiClient {
     String? idempotencyKey,
     String? ifMatch,
     bool reportSessionExpiry = true,
+    bool requireXsrf = false,
   }) async {
     try {
       return await _send(
@@ -136,6 +162,7 @@ class ApiClient {
         query: query,
         idempotencyKey: idempotencyKey,
         ifMatch: ifMatch,
+        requireXsrf: requireXsrf,
       );
     } on ApiError catch (error) {
       if (reportSessionExpiry &&
@@ -154,6 +181,7 @@ class ApiClient {
     Map<String, dynamic>? query,
     String? idempotencyKey,
     String? ifMatch,
+    bool requireXsrf = false,
   }) async {
     if (!_isRelativePath(path)) {
       throw ArgumentError.value(path, 'path', '서버 상대 경로만 보낼 수 있습니다.');
@@ -162,6 +190,10 @@ class ApiClient {
     final isWrite = method.toUpperCase() != 'GET';
     if (isWrite) {
       final xsrf = await _ensureXsrfToken();
+      if (xsrf == null && requireXsrf) {
+        // 비밀번호처럼 민감한 값이 담긴 요청은 XSRF 쿠키를 못 받았으면 보내지 않는다.
+        throw ApiError.network();
+      }
       if (xsrf != null) {
         headers[xsrfHeaderName] = xsrf;
       }

@@ -15,6 +15,7 @@ class AuthRepository {
       '/api/auth/login',
       data: {'email': email.trim(), 'password': password},
       reportSessionExpiry: false,
+      requireXsrf: true,
     );
   }
 

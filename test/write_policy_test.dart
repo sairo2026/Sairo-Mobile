@@ -49,4 +49,18 @@ void main() {
       expect(WritePolicy.mayAutoRetry(WritePolicy.classify('POST', path)), false, reason: path);
     }
   });
+
+  test('구독 구매 동의·정액 계약·견적·유료 전환·출시 유료 프로모션은 멱등 키 대상이다', () {
+    for (final path in [
+      '/api/subscriptions/purchase-consent',
+      '/api/subscriptions/flat-rate-quotes',
+      '/api/subscriptions/flat-rate-contract',
+      '/api/subscriptions/flat-rate-paid-conversion',
+      '/api/subscriptions/launch-paid-promotion/contract',
+      '/api/subscriptions/launch-paid-promotion/consent',
+      '/api/subscriptions/launch-paid-promotion/withdraw',
+    ]) {
+      expect(WritePolicy.classify('POST', path), WriteKind.idempotentCreate, reason: path);
+    }
+  });
 }

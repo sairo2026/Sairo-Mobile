@@ -75,9 +75,17 @@ class ApiClient {
         path,
         data: data,
         queryParameters: query,
-        options: Options(method: method.toUpperCase(), headers: headers),
+        options: Options(
+          method: method.toUpperCase(),
+          headers: headers,
+          validateStatus: (_) => true,
+        ),
       );
-    } on DioException {
+    } on DioException catch (error) {
+      final failed = error.response;
+      if (failed != null && failed.statusCode != null) {
+        throw ApiError.fromResponse(failed.statusCode!, failed.data);
+      }
       throw ApiError.network();
     }
     final status = response.statusCode ?? 0;

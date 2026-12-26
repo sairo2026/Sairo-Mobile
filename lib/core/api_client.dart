@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
@@ -42,6 +44,20 @@ class ApiClient {
     return uri != null && !uri.hasScheme && !uri.hasAuthority;
   }
 
+  static Object? _decode(Object? raw) {
+    if (raw is! String) {
+      return raw;
+    }
+    if (raw.isEmpty) {
+      return null;
+    }
+    try {
+      return jsonDecode(raw);
+    } on FormatException {
+      return null;
+    }
+  }
+
   Future<String?> _xsrfToken() async {
     final cookies = await cookieJar.loadForRequest(
       Uri.parse(dio.options.baseUrl),
@@ -65,7 +81,7 @@ class ApiClient {
     if (!_isRelativePath(path)) {
       throw ArgumentError.value(path, 'path', '서버 상대 경로만 보낼 수 있습니다.');
     }
-    final headers = <String, dynamic>{};
+    final headers = <String, dynamic>{idempotencyHeaderName: null};
     final isWrite = method.toUpperCase() != 'GET';
     if (isWrite) {
       final xsrf = await _xsrfToken();
@@ -75,8 +91,6 @@ class ApiClient {
       final kind = WritePolicy.classify(method, path);
       if (kind == WriteKind.idempotentCreate) {
         headers[idempotencyHeaderName] = idempotencyKey ?? _keys.newKey();
-      } else {
-        headers[idempotencyHeaderName] = null;
       }
       if (ifMatch != null) {
         headers['If-Match'] = ifMatch;
@@ -93,19 +107,22 @@ class ApiClient {
           headers: headers,
           validateStatus: (_) => true,
           followRedirects: false,
+          responseType: ResponseType.plain,
         ),
       );
     } on DioException catch (error) {
       final failed = error.response;
       if (failed != null && failed.statusCode != null) {
-        throw ApiError.fromResponse(failed.statusCode!, failed.data);
+        throw ApiError.fromResponse(failed.statusCode!, _decode(failed.data));
       }
       throw ApiError.network();
     }
     final status = response.statusCode ?? 0;
+    final decoded = _decode(response.data);
     if (status >= 200 && status < 300) {
+      response.data = decoded;
       return response;
     }
-    throw ApiError.fromResponse(status, response.data);
+    throw ApiError.fromResponse(status, decoded);
   }
 }

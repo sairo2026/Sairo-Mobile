@@ -160,4 +160,75 @@ void main() {
     );
     expect(adapter.last?.followRedirects, false);
   });
+
+  test('오류 본문이 깨진 JSON이어도 HTTP 상태로 분류한다', () async {
+    for (final entry in {
+      400: SaveOutcome.notSaved,
+      409: SaveOutcome.notSaved,
+      503: SaveOutcome.unknown,
+    }.entries) {
+      final adapter = _FakeAdapter((_) async => _json(entry.key, '<html>broken'));
+      final dio = Dio(BaseOptions(baseUrl: 'https://example.invalid'))
+        ..httpClientAdapter = adapter;
+      final client = ApiClient(baseUrl: 'https://example.invalid', dio: dio);
+
+      await expectLater(
+        client.send('POST', '/api/customers', data: {}),
+        throwsA(
+          isA<ApiError>()
+              .having((e) => e.statusCode, 'statusCode', entry.key)
+              .having((e) => e.code, 'code', 'UNKNOWN')
+              .having((e) => e.writeOutcome(), 'outcome', entry.value),
+        ),
+        reason: '${entry.key}',
+      );
+    }
+  });
+
+  test('깨진 JSON 본문의 3xx도 상태를 유지한다', () async {
+    final adapter = _FakeAdapter(
+      (_) async => ResponseBody.fromString(
+        '{broken',
+        307,
+        headers: {
+          Headers.contentTypeHeader: ['application/json'],
+          'location': ['https://other.invalid/x'],
+        },
+      ),
+    );
+    final dio = Dio(BaseOptions(baseUrl: 'https://example.invalid'))
+      ..httpClientAdapter = adapter;
+    final client = ApiClient(baseUrl: 'https://example.invalid', dio: dio);
+
+    await expectLater(
+      client.send('POST', '/api/customers', data: {}),
+      throwsA(isA<ApiError>().having((e) => e.statusCode, 'statusCode', 307)),
+    );
+  });
+
+  test('성공 응답의 본문은 JSON으로 해석해 돌려준다', () async {
+    final adapter = _FakeAdapter((_) async => _json(200, '{"id":5}'));
+    final dio = Dio(BaseOptions(baseUrl: 'https://example.invalid'))
+      ..httpClientAdapter = adapter;
+    final client = ApiClient(baseUrl: 'https://example.invalid', dio: dio);
+
+    final response = await client.send('GET', '/api/customers/5');
+
+    expect(response.data, {'id': 5});
+  });
+
+  test('조회 요청에도 주입된 Dio의 기본 Idempotency-Key 헤더를 보내지 않는다', () async {
+    final adapter = _FakeAdapter((_) async => _json(200, '{}'));
+    final dio = Dio(
+      BaseOptions(
+        baseUrl: 'https://example.invalid',
+        headers: {'Idempotency-Key': 'inherited'},
+      ),
+    )..httpClientAdapter = adapter;
+    final client = ApiClient(baseUrl: 'https://example.invalid', dio: dio);
+
+    await client.send('GET', '/api/customers');
+
+    expect(adapter.last?.headers['Idempotency-Key'], isNull);
+  });
 }

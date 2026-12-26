@@ -9,6 +9,18 @@
 - 앱은 쿠키 저장소를 유지해야 합니다(`lib/core/api_client.dart`가 이 방식입니다).
 - 카카오 로그인은 서버가 웹 리다이렉트로 처리합니다. 앱에서 어떻게 받을지는 **미설계**입니다(열린 질문, 아래).
 
+## 로그인·세션(앱 구현 기준)
+
+서버 저장소 main 코드 점검 기준이며 실서버 호출은 하지 않았습니다.
+
+- `POST /api/auth/login` `{email, password}` → 200 `{accessCondition, officeId, role, roleGroup, ...}`. 응답에 이름·사무소 이름은 없어서 로그인 뒤 `GET /api/auth/context`(사무소 이름·역할 묶음 `roleGroup`)와 `GET /api/me`(`displayName`)를 함께 읽습니다. 세션 쿠키는 이 응답의 `Set-Cookie`로 내려옵니다.
+- 실패: 401 `INVALID_CREDENTIALS`(본문에 `failedAttempts`·`remainingAttempts`·`maxAttempts`·`lockMinutes`), 429 `LOGIN_LOCKED`(`retryAfterSeconds`). 5회 실패하면 잠깁니다.
+- `POST /api/auth/logout` → 204(세션 없으면 401).
+- XSRF 쿠키는 서버가 `/api` 요청을 한 번 받아야 내려줍니다. 앱은 쓰기 요청 전에 쿠키가 없으면 공개 조회(`GET /api/terms?context=SIGNUP`, 웹과 같음)로 먼저 받습니다. 헤더 없이 쓰면 403 `FORBIDDEN`입니다.
+- **세션 만료는 401 + `code == UNAUTHENTICATED`만**입니다. 같은 401인 `INVALID_CREDENTIALS`·`STEP_UP_REQUIRED`는 만료가 아닙니다(`ApiError.isSessionExpired`).
+- `accessCondition` 8가지: `PRE_VERIFICATION`, `OFFICE_UNDER_REVIEW`, `VERIFIED_UNPAID`, `ACTIVE`, `PAYMENT_OVERDUE`, `AUTH_REVOKED`, `REMOVED`, `RETURN_EXPIRED`. 앱은 `ACTIVE`가 아니면 홈에 상태 안내를 함께 보이고, 사무소 만들기·결제 같은 처리는 웹으로 안내합니다.
+- 세션 쿠키는 메모리에만 두므로 앱을 완전히 닫았다 열면 다시 로그인합니다(쿠키를 기기에 저장하는 방식은 보안 저장소 검토 뒤 별도 PR).
+
 ## 오류 응답
 
 `{code, message, traceId, retryable, fieldErrors[{field, code, message}], retryAfterSeconds?}`

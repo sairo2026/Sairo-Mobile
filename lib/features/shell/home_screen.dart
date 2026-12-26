@@ -6,10 +6,12 @@ import '../auth/session_info.dart';
 /// 이 앱에 업무 화면이 없다는 사실. 앱에서 곧 제공된다는 약속은 하지 않는다.
 const webOnlyNote = '업무 기능은 사이로 웹(PC·모바일 브라우저)에서 이용할 수 있습니다.';
 
-/// KST(UTC+9) 날짜 표기. 예: 2027년 1월 26일.
-String formatKstDate(DateTime instant) {
+/// KST(UTC+9) 날짜·시각 표기. 예: 2027년 1월 26일 00:30.
+/// 서버는 종료 "시각"부터 접근을 끊으므로 날짜만 쓰면 그날 중 이용할 수 있다고 오해하게 된다.
+String formatKstDateTime(DateTime instant) {
   final kst = instant.toUtc().add(const Duration(hours: 9));
-  return '${kst.year}년 ${kst.month}월 ${kst.day}일';
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${kst.year}년 ${kst.month}월 ${kst.day}일 ${two(kst.hour)}:${two(kst.minute)}';
 }
 
 /// 접근 상태별 안내. [webNote]는 그 상태에서 웹으로 실제 할 수 있는 일을 알릴 때만 붙인다.
@@ -37,10 +39,11 @@ class AccessNotice {
           '사무소를 만들거나 참여 요청을 마쳐야 업무를 시작할 수 있습니다.',
           webNote: '사무소 만들기와 참여 요청은 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.',
         ),
-      AccessCondition.officeUnderReview => AccessNotice(
+      // 서버는 이 상태(소속 전)에서 role·roleGroup을 내리지 않는다(null). 신청자 본인이라 역할과 무관하게 안내한다.
+      AccessCondition.officeUnderReview => const AccessNotice(
           '사무소 인증을 심사하고 있습니다',
           '심사 중에는 업무 데이터를 사용할 수 없습니다.',
-          webNote: owner ? '심사 상태 확인은 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.' : null,
+          webNote: '사무소 심사 상태 확인과 보완 서류 제출은 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.',
         ),
       AccessCondition.verifiedUnpaid => AccessNotice(
           owner ? '사무소 이용 시작이 필요합니다' : '대표의 이용 시작을 기다리고 있습니다',
@@ -53,7 +56,7 @@ class AccessNotice {
       // 반환 기간일 때만 returnPeriodEndsAt을 함께 보낸다.
       AccessCondition.paymentOverdue when returnEnds != null => AccessNotice(
           '구독이 종료되어 데이터 반환 기간입니다',
-          '${formatKstDate(returnEnds)}까지만 기존 내용을 볼 수 있고 새 내용은 저장할 수 없습니다.',
+          '${formatKstDateTime(returnEnds)}까지만 기존 내용을 볼 수 있고 새 내용은 저장할 수 없습니다.',
           webNote: '조회와 허용된 내보내기는 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.',
         ),
       AccessCondition.paymentOverdue => AccessNotice(

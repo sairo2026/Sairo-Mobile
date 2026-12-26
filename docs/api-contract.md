@@ -19,10 +19,11 @@
 - XSRF 쿠키는 서버가 `/api` 요청을 한 번 받아야 내려줍니다. 앱은 쓰기 요청 전에 쿠키가 없으면 공개 조회(`GET /api/terms?context=SIGNUP`, 웹과 같음)로 먼저 받습니다. 헤더 없이 쓰면 403 `FORBIDDEN`입니다.
 - **세션 만료는 401 + `code == UNAUTHENTICATED`만**입니다. 같은 401인 `INVALID_CREDENTIALS`·`STEP_UP_REQUIRED`는 만료가 아닙니다(`ApiError.isSessionExpired`).
 - `accessCondition` 8가지: `PRE_VERIFICATION`, `OFFICE_UNDER_REVIEW`, `VERIFIED_UNPAID`, `ACTIVE`, `PAYMENT_OVERDUE`, `AUTH_REVOKED`, `REMOVED`, `RETURN_EXPIRED`(서버 `AccessContextService`·`AuthContextIntegrationTest` 기준).
-  - **`PAYMENT_OVERDUE`는 두 경우를 함께 뜻합니다**: 구독 `PAST_DUE_RESTRICTED`(미납 제한)와 구독 `ENDED` 후 반환 기간(종료 후 30일). **반환 기간일 때만 `returnPeriodEndsAt`(종료 시각, 서버가 OffsetDateTime으로 내림)이 함께 옵니다.** 미납 제한이면 이 필드가 없습니다. 앱은 이 필드로 둘을 가르고 날짜는 KST로 표기합니다.
+  - **`PAYMENT_OVERDUE`는 두 경우를 함께 뜻합니다**: 구독 `PAST_DUE_RESTRICTED`(미납 제한)와 구독 `ENDED` 후 반환 기간(종료 후 30일). **반환 기간일 때만 `returnPeriodEndsAt`(종료 시각, 서버가 OffsetDateTime으로 내림)이 함께 옵니다.** 미납 제한이면 이 필드가 없습니다. 앱은 이 필드로 둘을 가르고, 서버가 종료 **시각**부터 `RETURN_EXPIRED`로 판정하므로 KST 날짜와 시각(예: 2027년 1월 26일 00:30)까지 표기합니다. 키가 없거나 null일 때만 "반환 기간 아님"이고, 값이 있는데 시각 문자열이 아니거나 해석할 수 없으면(시간대 표기 없음 포함) 계약 오류로 처리합니다.
   - `RETURN_EXPIRED`는 반환 기간이 끝난 뒤이며 `returnPeriodEndsAt`이 없습니다.
   - `ACTIVE`에는 미납 유예(`PAST_DUE_GRACE`) 중인 계정도 포함되고 이때 `graceUntil`이 옵니다(앱은 아직 표시하지 않음).
   - `AUTH_REVOKED`의 `restrictionReason`: `REVOKED`(사업자 인증 회수) / `REVERIFICATION_SUSPENDED`(재인증 중단). `REMOVED`의 `removalReason`: `RESIGNED` / `REMOVED` / `SUSPENDED`.
+  - **`roleGroup`**: 소속이 없는 상태(`PRE_VERIFICATION`, `OFFICE_UNDER_REVIEW`, `REMOVED`)는 `role`이 없어 `roleGroup`·`officeId`·`officeName`이 null입니다. 승인된 소속이 있는 상태(`ACTIVE`, `VERIFIED_UNPAID`, `PAYMENT_OVERDUE`, `AUTH_REVOKED`, `RETURN_EXPIRED`)는 `OWNER` 또는 `STAFF`입니다(`AccessContextService`, `RoleGroup.of`). `OFFICE_UNDER_REVIEW`는 `PENDING_REVIEW`와 `SUPPLEMENT_REQUESTED` 모두 이 상태이고 신청자 본인이라 역할 없이(null) 옵니다.
   - 앱은 이 상태별로 홈 안내를 달리하고, 웹에서 실제로 할 수 있는 일이 있는 상태에만 "웹에서 이용할 수 있다"는 안내를 붙입니다(접근이 끝난 `REMOVED`·`RETURN_EXPIRED`에는 붙이지 않음).
 - 세션 쿠키는 메모리에만 두므로 앱을 완전히 닫았다 열면 다시 로그인합니다(쿠키를 기기에 저장하는 방식은 보안 저장소 검토 뒤 별도 PR).
 

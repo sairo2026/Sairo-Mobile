@@ -25,6 +25,24 @@ enum AccessCondition {
   }
 }
 
+final _hasOffset = RegExp(r'T.*(?:[zZ]|[+-]\d{2}(?::?\d{2})?)$');
+
+/// 시각 필드를 읽는다. 키가 없거나 null이면 null(그 값이 없다는 뜻)이고,
+/// 값이 있는데 시각 문자열이 아니거나 해석할 수 없거나 시간대 표기가 없으면 계약 오류다.
+DateTime? _parseInstant(Object? raw) {
+  if (raw == null) {
+    return null;
+  }
+  if (raw is! String || !_hasOffset.hasMatch(raw)) {
+    throw ApiError.contract();
+  }
+  final parsed = DateTime.tryParse(raw);
+  if (parsed == null) {
+    throw ApiError.contract();
+  }
+  return parsed.toUtc();
+}
+
 /// 로그인한 사람의 현재 세션 정보. 홈에 보이는 값만 담는다.
 class SessionInfo {
   const SessionInfo({
@@ -80,14 +98,7 @@ class SessionInfo {
     }
     final office = context['officeName'];
     final group = context['roleGroup'];
-    final returnEnds = context['returnPeriodEndsAt'];
-    DateTime? returnEndsAt;
-    if (returnEnds is String && returnEnds.isNotEmpty) {
-      returnEndsAt = DateTime.tryParse(returnEnds)?.toUtc();
-      if (returnEndsAt == null) {
-        throw ApiError.contract();
-      }
-    }
+    final returnEndsAt = _parseInstant(context['returnPeriodEndsAt']);
     final restriction = context['restrictionReason'];
     final removal = context['removalReason'];
     return SessionInfo(

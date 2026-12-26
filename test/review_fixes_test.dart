@@ -329,22 +329,14 @@ void main() {
           reason: null,
           removal: null,
         ),
-      (
-        condition: AccessCondition.officeUnderReview,
-        group: 'OWNER',
-        title: '사무소 인증을 심사하고 있습니다',
-        web: '심사 상태 확인은 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.',
-        extra: null,
-        reason: null,
-        removal: null,
-      ),
-      for (final g in ['STAFF', null])
+      // 서버는 소속 전 상태에서 roleGroup을 null로 내린다(실제 신청자). 다른 값이 와도 같은 안내다.
+      for (final g in [null, 'OWNER', 'STAFF'])
         (
           condition: AccessCondition.officeUnderReview,
           group: g,
           title: '사무소 인증을 심사하고 있습니다',
-          web: null,
-          extra: null,
+          web: '사무소 심사 상태 확인과 보완 서류 제출은 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.',
+          extra: '심사 중에는 업무 데이터를 사용할 수 없습니다.',
           reason: null,
           removal: null,
         ),
@@ -493,7 +485,8 @@ void main() {
           ),
         );
         expect(notice.title, '구독이 종료되어 데이터 반환 기간입니다');
-        expect(notice.description, contains('2027년 1월 26일까지'));
+        expect(notice.description, contains('2027년 1월 26일 00:30까지'));
+        expect(notice.description, isNot(contains('1월 26일까지')));
         expect(notice.description, isNot(contains('결제가 지연')));
         expect(notice.description, isNot(contains('결제는')));
         expect(
@@ -503,10 +496,99 @@ void main() {
       }
     });
 
-    test('날짜는 UTC가 아니라 KST 기준으로 쓴다', () {
-      expect(formatKstDate(DateTime.utc(2027, 1, 25, 14, 59, 59)), '2027년 1월 25일');
-      expect(formatKstDate(DateTime.utc(2027, 1, 25, 15)), '2027년 1월 26일');
-      expect(formatKstDate(DateTime.utc(2026, 12, 31, 15)), '2027년 1월 1일');
+    test('날짜와 시각을 UTC가 아니라 KST 기준으로 쓴다', () {
+      expect(formatKstDateTime(DateTime.utc(2027, 1, 25, 14, 59, 59)), '2027년 1월 25일 23:59');
+      expect(formatKstDateTime(DateTime.utc(2027, 1, 25, 15)), '2027년 1월 26일 00:00');
+      expect(formatKstDateTime(DateTime.utc(2027, 1, 25, 15, 30)), '2027년 1월 26일 00:30');
+      expect(formatKstDateTime(DateTime.utc(2026, 12, 31, 15, 5)), '2027년 1월 1일 00:05');
+      expect(formatKstDateTime(DateTime.utc(2027, 1, 26, 3, 7)), '2027년 1월 26일 12:07');
+    });
+
+    test('returnPeriodEndsAt이 비어 있지 않은 이상한 값이면 미납으로 떨어뜨리지 않고 계약 오류다', () {
+      const me = {'userId': 1, 'displayName': '김하나'};
+      final bad = <String, Object?>{
+        '빈 문자열': '',
+        '공백': ' ',
+        '숫자': 1798245000,
+        '불린 true': true,
+        '불린 false': false,
+        '객체': {'at': '2027-01-26T09:30:00+09:00'},
+        '목록': ['2027-01-26T09:30:00+09:00'],
+        '해석 불가 문자열': 'not-a-date',
+        '날짜만': '2027-01-26',
+        '시간대 없는 시각': '2027-01-26T09:30:00',
+      };
+      for (final entry in bad.entries) {
+        expect(
+          () => SessionInfo.fromResponses({
+            'accessCondition': 'PAYMENT_OVERDUE',
+            'returnPeriodEndsAt': entry.value,
+          }, me),
+          throwsA(isA<ApiError>().having((e) => e.isContractError, 'contract', true)),
+          reason: entry.key,
+        );
+      }
+    });
+
+    test('returnPeriodEndsAt 키가 없거나 null일 때만 반환 기간이 아니다', () {
+      const me = {'userId': 1, 'displayName': '김하나'};
+      for (final context in [
+        {'accessCondition': 'PAYMENT_OVERDUE'},
+        {'accessCondition': 'PAYMENT_OVERDUE', 'returnPeriodEndsAt': null},
+      ]) {
+        final info = SessionInfo.fromResponses(context, me);
+        expect(info.returnPeriodEndsAt, isNull);
+        expect(AccessNotice.of(info).title, '결제가 지연되어 읽기만 가능합니다');
+      }
+      expect(
+        SessionInfo.fromResponses({
+          'accessCondition': 'PAYMENT_OVERDUE',
+          'returnPeriodEndsAt': '2027-01-25T15:30:00Z',
+        }, me).returnPeriodEndsAt,
+        DateTime.utc(2027, 1, 25, 15, 30),
+      );
+    });
+
+    // BE 판정(AccessContextService)이 실제로 내려주는 상태 × roleGroup 조합.
+    // 소속이 없는 상태(PRE_VERIFICATION, OFFICE_UNDER_REVIEW, REMOVED)는 role이 없어 roleGroup이 null이고,
+    // 승인된 소속이 있는 상태는 OWNER 또는 STAFF다(null이 오지 않는다).
+    test('서버가 실제로 내리는 상태·roleGroup 조합을 서버 응답 모양 그대로 읽어 안내한다', () {
+      const me = {'userId': 1, 'displayName': '김하나'};
+      Map<String, Object?> ctx(String condition, String? group, {Map<String, Object?> more = const {}}) => {
+            'accessCondition': condition,
+            'officeId': group == null ? null : 3,
+            'officeName': group == null ? null : '가나다 공인중개사사무소',
+            'role': group == null ? null : (group == 'OWNER' ? 'OWNER' : 'AGENT'),
+            'roleGroup': group,
+            ...more,
+          };
+      final cases = <(Map<String, Object?>, String, bool)>[
+        (ctx('PRE_VERIFICATION', null), '사무소 설정이 필요합니다', true),
+        (ctx('OFFICE_UNDER_REVIEW', null), '사무소 인증을 심사하고 있습니다', true),
+        (ctx('REMOVED', null, more: {'removalReason': 'RESIGNED'}), '사무소에서 나가셨습니다', false),
+        for (final g in ['OWNER', 'STAFF']) ...[
+          (ctx('ACTIVE', g), '업무는 사이로 웹에서 이용해 주세요', true),
+          (ctx('PAYMENT_OVERDUE', g), '결제가 지연되어 읽기만 가능합니다', true),
+          (
+            ctx('PAYMENT_OVERDUE', g, more: {'returnPeriodEndsAt': '2027-01-26T00:30:00+09:00'}),
+            '구독이 종료되어 데이터 반환 기간입니다',
+            true,
+          ),
+          (ctx('RETURN_EXPIRED', g), '데이터 반환 기간이 끝났습니다', false),
+          (
+            ctx('AUTH_REVOKED', g, more: {'restrictionReason': 'REVOKED'}),
+            '사무소 인증이 회수되어 접근이 제한되었습니다',
+            g == 'OWNER',
+          ),
+        ],
+        (ctx('VERIFIED_UNPAID', 'OWNER'), '사무소 이용 시작이 필요합니다', true),
+        (ctx('VERIFIED_UNPAID', 'STAFF'), '대표의 이용 시작을 기다리고 있습니다', false),
+      ];
+      for (final (context, title, hasWebNote) in cases) {
+        final notice = AccessNotice.of(SessionInfo.fromResponses(context, me));
+        expect(notice.title, title, reason: '$context');
+        expect(notice.webNote != null, hasWebNote, reason: '$context');
+      }
     });
 
     test('세션 응답의 returnPeriodEndsAt·사유 필드를 읽는다', () {
@@ -517,6 +599,7 @@ void main() {
         'returnPeriodEndsAt': '2027-01-26T09:30:00+09:00',
       }, me);
       expect(withEnd.returnPeriodEndsAt, DateTime.utc(2027, 1, 26, 0, 30));
+      expect(formatKstDateTime(withEnd.returnPeriodEndsAt!), '2027년 1월 26일 09:30');
 
       final without = SessionInfo.fromResponses({
         'accessCondition': 'PAYMENT_OVERDUE',
@@ -528,13 +611,6 @@ void main() {
       expect(without.restrictionReason, 'REVOKED');
       expect(without.removalReason, 'RESIGNED');
 
-      expect(
-        () => SessionInfo.fromResponses({
-          'accessCondition': 'PAYMENT_OVERDUE',
-          'returnPeriodEndsAt': 'not-a-date',
-        }, me),
-        throwsA(isA<ApiError>().having((e) => e.isContractError, 'contract', true)),
-      );
     });
 
     testWidgets('로그인 뒤 홈: 구독 종료 후 반환 기간 계정은 미납이 아니라 반환 기간으로 안내한다', (tester) async {
@@ -549,7 +625,7 @@ void main() {
       await submit(tester);
 
       expect(find.text('구독이 종료되어 데이터 반환 기간입니다'), findsOneWidget);
-      expect(find.textContaining('2027년 1월 26일까지'), findsOneWidget);
+      expect(find.textContaining('2027년 1월 26일 09:30까지'), findsOneWidget);
       expect(find.text('결제가 지연되어 읽기만 가능합니다'), findsNothing);
     });
 

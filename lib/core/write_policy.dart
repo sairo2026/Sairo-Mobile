@@ -17,17 +17,25 @@ enum WriteKind {
 class WritePolicy {
   const WritePolicy._();
 
-  static const idempotentEndpoints = <String>{
-    '/api/customers',
-    '/api/properties',
-    '/api/import-batches',
-  };
+  static final _idempotentCreates = <RegExp>[
+    RegExp(r'^/api/customers$'),
+    RegExp(r'^/api/properties$'),
+    RegExp(r'^/api/import-batches$'),
+    RegExp(r'^/api/enterprise-leads$'),
+    RegExp(r'^/api/properties/[^/]+/contracts$'),
+    RegExp(r'^/api/properties/[^/]+/contracts/drafts$'),
+    RegExp(r'^/api/contracts/[^/]+/fees$'),
+    RegExp(r'^/api/contract-fees/[^/]+/transactions$'),
+    RegExp(r'^/api/contracts/[^/]+/payment-schedules$'),
+    RegExp(r'^/api/payment-schedules/[^/]+/transactions$'),
+  ];
 
   static WriteKind classify(String method, String path) {
     if (method.toUpperCase() != 'POST') {
       return WriteKind.update;
     }
-    if (idempotentEndpoints.contains(path)) {
+    final bare = path.split('?').first;
+    if (_idempotentCreates.any((pattern) => pattern.hasMatch(bare))) {
       return WriteKind.idempotentCreate;
     }
     return WriteKind.nonIdempotentCreate;

@@ -37,4 +37,11 @@ void main() {
     expect(ApiError.fromResponse(503, {'code': 'SERVICE_UNAVAILABLE'}).writeOutcome(), SaveOutcome.unknown);
     expect(ApiError.fromResponse(408, null).writeOutcome(), SaveOutcome.unknown);
   });
+
+  test('네트워크 끊김·시간 초과는 쓰기에서 결과 미확정으로 분류한다', () {
+    final error = ApiError.network();
+    expect(error.isNetworkError, true);
+    expect(error.code, 'NETWORK_ERROR');
+    expect(error.writeOutcome(), SaveOutcome.unknown);
+  });
 }

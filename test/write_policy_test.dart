@@ -26,4 +26,27 @@ void main() {
     expect(keys.newKey() == keys.newKey(), false);
     expect(keys.newKey().length, 36);
   });
+
+  test('계약 초안·즉시 체결·수수료·입금 기록처럼 경로에 번호가 들어가는 생성도 멱등 키 대상이다', () {
+    for (final path in [
+      '/api/properties/12/contracts',
+      '/api/properties/12/contracts/drafts',
+      '/api/contracts/7/fees',
+      '/api/contract-fees/3/transactions',
+      '/api/contracts/7/payment-schedules',
+      '/api/payment-schedules/9/transactions',
+    ]) {
+      expect(WritePolicy.classify('POST', path), WriteKind.idempotentCreate, reason: path);
+    }
+  });
+
+  test('첫 결제·재결제·카드 등록은 멱등 키가 없어 자동 재시도하지 않는다', () {
+    for (final path in [
+      '/api/subscriptions/first-payment',
+      '/api/subscriptions/retry-payment',
+      '/api/subscriptions/billing-key',
+    ]) {
+      expect(WritePolicy.mayAutoRetry(WritePolicy.classify('POST', path)), false, reason: path);
+    }
+  });
 }

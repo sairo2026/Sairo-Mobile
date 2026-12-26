@@ -69,12 +69,17 @@ class ApiClient {
         headers['If-Match'] = ifMatch;
       }
     }
-    final response = await dio.request<dynamic>(
-      path,
-      data: data,
-      queryParameters: query,
-      options: Options(method: method.toUpperCase(), headers: headers),
-    );
+    final Response<dynamic> response;
+    try {
+      response = await dio.request<dynamic>(
+        path,
+        data: data,
+        queryParameters: query,
+        options: Options(method: method.toUpperCase(), headers: headers),
+      );
+    } on DioException {
+      throw ApiError.network();
+    }
     final status = response.statusCode ?? 0;
     if (status >= 200 && status < 300) {
       return response;

@@ -54,6 +54,15 @@ class ApiError implements Exception {
     return ApiError(statusCode: statusCode, code: 'UNKNOWN', message: '');
   }
 
+  factory ApiError.network() => const ApiError(
+        statusCode: 0,
+        code: 'NETWORK_ERROR',
+        message: '',
+        retryable: true,
+      );
+
+  bool get isNetworkError => statusCode == 0;
+
   bool get isLegalNoticeStale => code == 'LEGAL_NOTICE_STALE';
 
   bool get isRateLimited => statusCode == 429 || code == 'RATE_LIMITED';

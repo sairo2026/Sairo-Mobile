@@ -1,4 +1,5 @@
-import 'package:dio/dio.dart' show CancelToken;
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
@@ -24,14 +25,13 @@ class TaskDetailScreen extends StatefulWidget {
   final TaskItem task;
   final SessionInfo session;
   final TaskRepository repository;
-  final VoidCallback onWrite;
+  final ValueChanged<Future<SaveOutcome?>> onWrite;
 
   @override
   State<TaskDetailScreen> createState() => _TaskDetailScreenState();
 }
 
 class _TaskDetailScreenState extends State<TaskDetailScreen> {
-  CancelToken? _cancel;
   TaskCompletion? _completion;
   ApiError? _error;
   bool _saving = false;
@@ -54,18 +54,13 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       _version != null &&
       (_status == 'TODO' || _status == 'DONE');
 
-  @override
-  void dispose() {
-    _cancel?.cancel();
-    super.dispose();
-  }
-
   Future<void> _changeCompletion() async {
     final session = SessionScope.maybeOf(context) ?? widget.session;
     if (_saving || _needsReadback || !_canChange(session)) return;
-    final cancel = CancelToken();
-    _cancel = cancel;
-    widget.onWrite();
+    // 뒤로 가더라도 서버 응답을 받은 뒤 목록을 갱신한다.
+    final settled = Completer<SaveOutcome?>();
+    widget.onWrite(settled.future);
+    SaveOutcome? outcome = SaveOutcome.unknown;
     setState(() {
       _saving = true;
       _error = null;
@@ -76,8 +71,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         officeId: widget.task.officeId!,
         version: _version!,
         complete: _status == 'TODO',
-        cancel: cancel,
       );
+      outcome = null;
       if (!mounted ||
           !_canView(SessionScope.maybeOf(context) ?? widget.session)) {
         return;
@@ -86,6 +81,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     } on RequestCancelledException {
       if (mounted) setState(() => _needsReadback = true);
     } on ApiError catch (error) {
+      outcome = error.writeOutcome();
       if (!mounted ||
           !_canView(SessionScope.maybeOf(context) ?? widget.session)) {
         return;
@@ -98,7 +94,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         _error = error;
       });
     } finally {
-      _cancel = null;
+      settled.complete(outcome);
       if (mounted) setState(() => _saving = false);
     }
   }

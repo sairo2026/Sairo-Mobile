@@ -2,10 +2,12 @@ import 'package:dio/dio.dart' show CancelToken;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
+import '../../core/api_error.dart';
 import '../../core/format.dart';
 import '../../core/paged_list.dart';
 import '../../core/widgets/info_row.dart';
 import '../../core/widgets/paged_list_body.dart';
+import '../../core/widgets/status_views.dart';
 import '../auth/session_info.dart';
 import '../auth/session_scope.dart';
 import 'task_api.dart';
@@ -34,6 +36,8 @@ class _TaskListScreenState extends State<TaskListScreen> {
   );
   TaskStatusFilter _status = TaskStatusFilter.todo;
   bool _mine = false;
+  bool _checkingWrite = false;
+  bool _writeOutcomeUnknown = false;
   MyMembership? _membership;
 
   bool get _canFilterAssignee => widget.session.role != OfficeRole.deputy;
@@ -84,103 +88,130 @@ class _TaskListScreenState extends State<TaskListScreen> {
   }
 
   Future<void> _open(TaskItem task) async {
-    var needsReadback = false;
+    Future<SaveOutcome?>? pendingWrite;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => TaskDetailScreen(
           task: task,
           session: widget.session,
           repository: widget.repository,
-          onWrite: () => needsReadback = true,
+          onWrite: (settlement) => pendingWrite = settlement,
         ),
       ),
     );
-    if (!mounted || !needsReadback) return;
+    final settlement = pendingWrite;
+    if (!mounted || settlement == null) return;
+    setState(() => _checkingWrite = true);
+    final outcome = await settlement;
+    if (!mounted) return;
     final session = SessionScope.maybeOf(context) ?? widget.session;
     if (session.continuesAccessOf(widget.session)) await _list.reload();
+    if (!mounted) return;
+    setState(() {
+      _checkingWrite = false;
+      _writeOutcomeUnknown = outcome == SaveOutcome.unknown;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final session = SessionScope.maybeOf(context) ?? widget.session;
+    if (!session.canViewBusinessData ||
+        !session.continuesAccessOf(widget.session)) {
+      return const NoAccessScreen(title: '업무');
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('업무')),
       body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        child: _checkingWrite
+            ? const LoadingView(label: '업무 변경 결과를 확인하는 중입니다.')
+            : _buildList(),
+      ),
+    );
+  }
+
+  Widget _buildList() {
+    return Column(
+      children: [
+        if (_writeOutcomeUnknown)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Text(
+              '업무 변경 결과를 확인하지 못했습니다. 목록의 최신 상태를 확인해 주세요.',
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 8,
                 children: [
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      for (final status in TaskStatusFilter.values)
-                        ChoiceChip(
-                          key: Key('task-status-${status.name}'),
-                          label: Text(status.label),
-                          selected: _status == status,
-                          onSelected: (_) => _selectStatus(status),
-                        ),
-                    ],
-                  ),
-                  if (_canFilterAssignee)
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        ChoiceChip(
-                          key: const Key('task-assignee-all'),
-                          label: const Text('전체 담당자'),
-                          selected: !_mine,
-                          onSelected: (_) => _selectMine(false),
-                        ),
-                        ChoiceChip(
-                          key: const Key('task-assignee-mine'),
-                          label: const Text('내 업무'),
-                          selected: _mine,
-                          onSelected: (_) => _selectMine(true),
-                        ),
-                      ],
-                    )
-                  else
-                    const Padding(
-                      padding: EdgeInsets.only(top: 8),
-                      child: Text(
-                        '본인에게 배정된 업무만 보입니다.',
-                        style: TextStyle(color: SairoColors.ink2),
-                      ),
+                  for (final status in TaskStatusFilter.values)
+                    ChoiceChip(
+                      key: Key('task-status-${status.name}'),
+                      label: Text(status.label),
+                      selected: _status == status,
+                      onSelected: (_) => _selectStatus(status),
                     ),
                 ],
               ),
-            ),
-            Expanded(
-              child: PagedListBody<TaskItem>(
-                list: _list,
-                emptyTitle: '표시할 업무가 없습니다.',
-                emptyBody: _mine
-                    ? '내 업무 가운데 이 조건에 맞는 업무가 없습니다.'
-                    : '선택한 조건에 맞는 업무가 없습니다.',
-                summary: ListenableBuilder(
-                  listenable: _list,
-                  builder: (context, _) {
-                    final total = _list.total;
-                    return total == null
-                        ? const SizedBox.shrink()
-                        : Text(
-                            '총 ${formatCount(total)}건',
-                            style: const TextStyle(color: SairoColors.ink2),
-                          );
-                  },
+              if (_canFilterAssignee)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    ChoiceChip(
+                      key: const Key('task-assignee-all'),
+                      label: const Text('전체 담당자'),
+                      selected: !_mine,
+                      onSelected: (_) => _selectMine(false),
+                    ),
+                    ChoiceChip(
+                      key: const Key('task-assignee-mine'),
+                      label: const Text('내 업무'),
+                      selected: _mine,
+                      onSelected: (_) => _selectMine(true),
+                    ),
+                  ],
+                )
+              else
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    '본인에게 배정된 업무만 보입니다.',
+                    style: TextStyle(color: SairoColors.ink2),
+                  ),
                 ),
-                itemBuilder: (context, task) => _TaskCard(
-                  task: task,
-                  onTap: () => _open(task),
-                ),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
+        Expanded(
+          child: PagedListBody<TaskItem>(
+            list: _list,
+            emptyTitle: '표시할 업무가 없습니다.',
+            emptyBody: _mine
+                ? '내 업무 가운데 이 조건에 맞는 업무가 없습니다.'
+                : '선택한 조건에 맞는 업무가 없습니다.',
+            summary: ListenableBuilder(
+              listenable: _list,
+              builder: (context, _) {
+                final total = _list.total;
+                return total == null
+                    ? const SizedBox.shrink()
+                    : Text(
+                        '총 ${formatCount(total)}건',
+                        style: const TextStyle(color: SairoColors.ink2),
+                      );
+              },
+            ),
+            itemBuilder: (context, task) => _TaskCard(
+              task: task,
+              onTap: () => _open(task),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

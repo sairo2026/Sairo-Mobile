@@ -134,7 +134,6 @@ class TaskRepository {
     required int officeId,
     required int version,
     required bool complete,
-    required CancelToken cancel,
   }) async {
     final status = complete ? 'DONE' : 'TODO';
     final response = await _client.send(
@@ -143,7 +142,6 @@ class TaskRepository {
       data: {'status': status},
       ifMatch: '$version',
       requireXsrf: true,
-      cancelToken: cancel,
     );
     final json = asObject(response.data);
     final newVersion = reqId(json, 'version');

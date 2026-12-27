@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sairo_mobile/core/api_client.dart';
+import 'package:sairo_mobile/core/api_error.dart';
 import 'package:sairo_mobile/features/auth/session_info.dart';
 import 'package:sairo_mobile/features/auth/session_scope.dart';
 import 'package:sairo_mobile/features/tasks/task_api.dart';
@@ -43,7 +44,7 @@ Future<ApiClient> showDetail(
   FakeSairoServer server,
   TaskItem item,
   SessionInfo openingSession,
-  VoidCallback onWrite,
+  ValueChanged<Future<SaveOutcome?>> onWrite,
 ) async {
   final client = clientFor(server);
   final session = ValueNotifier(openingSession);
@@ -88,7 +89,7 @@ void main() {
         'completedAt': status == 'DONE' ? '2026-12-27T12:00:00+09:00' : null,
       });
     };
-    await showDetail(tester, server, task(), active, () => changed++);
+    await showDetail(tester, server, task(), active, (_) => changed++);
     await tester.tap(find.text(complete));
     await tester.pumpAndSettle();
     expect(find.text('완료 시각'), findsOneWidget);
@@ -101,7 +102,7 @@ void main() {
     expect(server.where('PATCH', path), hasLength(2));
   });
 
-  testWidgets('서버 저장 응답 전에 목록으로 돌아가도 최신 미완료 목록을 확인한다',
+  testWidgets('서버가 저장하기 전에 돌아가면 응답을 기다려 최신 미완료 목록을 확인한다',
       (tester) async {
     final response = Completer<void>();
     var completed = false;
@@ -128,8 +129,8 @@ void main() {
         });
       }
       ..overrides['PATCH $path'] = (_) async {
-        completed = true;
         await response.future;
+        completed = true;
         return jsonBody(200, {
           'taskId': 47,
           'officeId': 3,
@@ -153,7 +154,10 @@ void main() {
     expect(find.text('저장 중…'), findsOneWidget);
     expect(server.where('GET', '/api/tasks'), hasLength(1));
     await tester.pageBack();
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('업무 변경 결과를 확인하는 중입니다.'), findsOneWidget);
+    expect(server.where('GET', '/api/tasks'), hasLength(1));
     response.complete();
     await tester.pumpAndSettle();
     expect(server.where('GET', '/api/tasks'), hasLength(2));
@@ -163,11 +167,11 @@ void main() {
 
   testWidgets('읽기 전용 사무소와 버전 없는 업무는 상태를 바꿀 수 없다', (tester) async {
     final server = FakeSairoServer();
-    await showDetail(tester, server, task(), readOnly, () {});
+    await showDetail(tester, server, task(), readOnly, (_) {});
     expect(find.text('합성 업무'), findsOneWidget);
     expect(find.text(complete), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
-    await showDetail(tester, server, task(version: null), active, () {});
+    await showDetail(tester, server, task(version: null), active, (_) {});
     expect(find.text('합성 업무'), findsOneWidget);
     expect(find.text(complete), findsNothing);
     expect(server.where('PATCH', path), isEmpty);
@@ -179,7 +183,7 @@ void main() {
       ..overrides['PATCH $path'] = (_) =>
           jsonBody(409, errorBody('VERSION_CONFLICT'));
     var refreshed = 0;
-    await showDetail(tester, server, task(), active, () => refreshed++);
+    await showDetail(tester, server, task(), active, (_) => refreshed++);
     await tester.tap(find.text(complete));
     await tester.pumpAndSettle();
     expect(find.text('미완료'), findsOneWidget);
@@ -199,7 +203,7 @@ void main() {
             'version': 9,
             'completedAt': '2026-12-27T12:00:00+09:00',
           });
-    await showDetail(tester, server, task(), active, () {});
+    await showDetail(tester, server, task(), active, (_) {});
     await tester.tap(find.text(complete));
     await tester.pumpAndSettle();
     expect(find.text('완료 시각'), findsNothing);
@@ -216,7 +220,7 @@ void main() {
         await response.future;
         return jsonBody(500, errorBody('INTERNAL_ERROR'));
       };
-    final client = await showDetail(tester, server, task(), active, () {});
+    final client = await showDetail(tester, server, task(), active, (_) {});
     await tester.tap(find.text(complete));
     await tester.pumpAndSettle();
     expect(server.where('PATCH', path), hasLength(1));

@@ -31,7 +31,8 @@ class AccessNotice {
       return const AccessNotice(
         '약관 재동의가 필요합니다',
         '개정된 약관에 다시 동의해야 업무를 이어갈 수 있습니다.',
-        webNote: '동의는 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.',
+        webNote: '동의는 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다. '
+            '동의한 뒤 앱에서 다시 로그인하면 이용할 수 있습니다.',
       );
     }
     return switch (session.accessCondition) {
@@ -169,7 +170,9 @@ class _HomeScreenState extends State<HomeScreen> {
               Semantics(
                 header: true,
                 child: Text(
-                  '${session.displayName}님, 안녕하세요.',
+                  session.displayName.isEmpty
+                      ? '안녕하세요.'
+                      : '${session.displayName}님, 안녕하세요.',
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
               ),

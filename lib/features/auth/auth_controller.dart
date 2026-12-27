@@ -23,12 +23,13 @@ enum SignedOutNotice { sessionExpired, loggedOutLocallyOnly }
 /// 로그인 상태를 들고 화면을 바꾸는 중심. 비밀번호와 토큰은 어디에도 저장하지 않는다.
 /// 세션 쿠키는 [ApiClient]의 메모리 쿠키 저장소에만 있어 앱을 다시 열면 다시 로그인해야 한다.
 class AuthController extends ChangeNotifier {
-  AuthController(this._repository, ApiClient client) {
-    _expirySubscription = client.sessionExpired.listen((_) => _onExpired());
+  AuthController(this._repository, this._client) {
+    _expirySubscription = _client.sessionExpired.listen(_onExpired);
   }
 
   final AuthRepository _repository;
-  late final StreamSubscription<void> _expirySubscription;
+  final ApiClient _client;
+  late final StreamSubscription<int> _expirySubscription;
 
   AuthStatus _status = AuthStatus.restoring;
   SessionInfo? _session;
@@ -84,10 +85,15 @@ class AuthController extends ChangeNotifier {
       _session = info;
       _loadError = null;
       _notice = null;
-      if (_suspended != null && _suspended!.userId != info.userId) {
+      // 만료 전 화면은 같은 계정이고 접근 권한(사무소·역할·접근 상태·약관 재동의)이 그대로일 때만 이어 쓴다.
+      // 하나라도 달라지면 그 화면의 상세·목록 캐시를 모두 버린다.
+      if (_suspended != null && !info.continuesAccessOf(_suspended!)) {
         _suspended = null;
       }
       _set(AuthStatus.signedIn);
+    } on RequestCancelledException {
+      // 로그인·로그아웃으로 세션이 바뀌어 이전 세션의 조회가 취소됐다.
+      return;
     } on ApiError catch (error) {
       if (generation != _generation) {
         return;
@@ -128,12 +134,18 @@ class AuthController extends ChangeNotifier {
         notifyListeners();
       }
     }
+    // 새 세션이 시작됐다. 이전 세션에서 보낸 요청은 취소하고 그 늦은 응답은 무시한다.
+    _client.startNewSession();
     _set(AuthStatus.restoring);
     await _loadSession(afterLogin: true);
     return null;
   }
 
-  void _onExpired() {
+  void _onExpired(int requestGeneration) {
+    // 이전 세션에서 보낸 요청의 늦은 401은 지금 세션을 만료시키지 않는다.
+    if (requestGeneration != _client.sessionGeneration) {
+      return;
+    }
     if (_status != AuthStatus.signedIn) {
       return;
     }
@@ -151,6 +163,7 @@ class AuthController extends ChangeNotifier {
     _busy = true;
     _loggingOut = true;
     _generation++;
+    _client.startNewSession();
     notifyListeners();
     var confirmed = true;
     try {
@@ -159,6 +172,7 @@ class AuthController extends ChangeNotifier {
       confirmed = error.isSessionExpired;
     }
     await _repository.clearLocalSession();
+    _client.startNewSession();
     _generation++;
     _loggingOut = false;
     _busy = false;

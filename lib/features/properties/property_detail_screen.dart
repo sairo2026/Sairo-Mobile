@@ -6,6 +6,7 @@ import '../../core/format.dart';
 import '../../core/paged_list.dart';
 import '../../core/widgets/info_row.dart';
 import '../../core/widgets/status_views.dart';
+import '../auth/session_scope.dart';
 import 'property_api.dart';
 
 /// 매물 상세(읽기 전용). 사진·사용자 정의 항목·방문·계약은 이번 화면에서 보이지 않는다.
@@ -43,6 +44,9 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (lacksPropertyAndCustomerAccess(context)) {
+      return const NoAccessScreen(title: '매물 상세');
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('매물 상세')),
       body: SafeArea(

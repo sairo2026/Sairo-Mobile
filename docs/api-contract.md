@@ -37,6 +37,9 @@
 - `GET /api/tasks`(직원 이상 전체): 쪽 번호 방식(`page` 0부터, `size` 25). 중개보조원은 서버가 본인 업무만 주며 다른 담당자를 보내면 403이라 앱은 담당자 조건을 보내지 않습니다. 업무 한 건을 읽는 경로가 없어 상세는 목록 항목으로 보입니다.
 - `GET /api/memberships/me`: "내 업무"의 `assigneeMembershipId`를 얻는 데 씁니다. 이 응답은 사용자의 최신 소속 기록이라, 앱은 `status == APPROVED`이고 `officeId`·`role`이 로그인 세션과 같을 때만 번호를 쓰고 아니면 계약 오류로 처리합니다(담당자 조건 없는 목록으로 대신하지 않음).
 - `GET /api/auth/context`의 `role`(`OWNER`·`AGENT`·`DEPUTY`)·`officeId`·`reconsentRequired`로 하단 탭을 정합니다. 약관 재동의가 필요하면 업무 데이터를 열지 않습니다. 모르는 `role`은 권한을 넓히지 않고 홈·더보기만 둡니다.
+- **약관 재동의 필요 계정**: 서버(`ReconsentInterceptor`)는 `GET /api/auth/context`·`GET /api/me/session`·로그아웃 등 일부 경로만 열어 두고 나머지(`GET /api/me` 포함)는 403 `RECONSENT_REQUIRED`로 막습니다. 앱은 `/api/me`가 이 오류이면서 `/api/auth/context`가 `reconsentRequired: true`일 때만 context 정보로 세션을 만들고(계정 번호·이름은 알 수 없음) 업무 탭은 열지 않습니다. 그 밖의 `/api/me` 오류는 세션 조회 실패로 처리합니다.
+- **빈 문자열**: 서버는 선택 텍스트(고객 메모·이메일·연락처, 매물 상세 주소·설명·메모·관리비 항목, 업무 메모)를 1자 이상으로만 받아 저장하므로(`CustomerInput.optionalText`, `PropertyInputParser`, `TaskService.memo`) 앱은 빈 문자열·공백 문자열을 "없음"이 아니라 계약 오류로 봅니다. 이어 읽기 표지도 `hasNext`가 true이면 비어 있지 않은 문자열, false이면 null이어야 합니다.
+- **세션 세대**: 앱은 로그인·로그아웃 때마다 세션 세대 번호를 올리고 진행 중인 요청을 취소하며, 이전 세대 요청의 늦은 401은 새 세션을 만료시키지 않습니다. 같은 계정이어도 사무소·역할·접근 상태·약관 재동의 여부가 달라지면 다시 로그인한 뒤 이전 화면(상세·목록)을 이어 쓰지 않습니다.
 - 전화·문자 실행은 새 의존성과 플랫폼 설정 검토가 필요해 이번에는 번호를 화면에 보이기만 합니다.
 
 ## 오류 응답

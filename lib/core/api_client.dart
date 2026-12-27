@@ -56,10 +56,28 @@ class ApiClient {
   final Dio dio;
   final CookieJar cookieJar;
   final IdempotencyKeys _keys;
-  final _sessionExpired = StreamController<void>.broadcast();
+  final _sessionExpired = StreamController<int>.broadcast();
+  final _inFlight = <CancelToken>[];
+  int _sessionGeneration = 0;
 
-  /// 로그인이 필요한 요청이 세션 없음·만료(401 UNAUTHENTICATED)로 거절될 때마다 알린다.
-  Stream<void> get sessionExpired => _sessionExpired.stream;
+  /// 지금 세션의 세대 번호. 로그인·로그아웃으로 세션이 바뀔 때마다 [startNewSession]이 올린다.
+  int get sessionGeneration => _sessionGeneration;
+
+  /// 세션이 바뀌었다(로그인 성공, 로그아웃). 세대 번호를 올리고 진행 중인 요청을 모두 취소해, 이전 세션에서
+  /// 보낸 요청의 늦은 응답(특히 401)이 새 세션에 영향을 주지 못하게 한다.
+  int startNewSession() {
+    _sessionGeneration++;
+    for (final token in [..._inFlight]) {
+      if (!token.isCancelled) {
+        token.cancel('session changed');
+      }
+    }
+    return _sessionGeneration;
+  }
+
+  /// 로그인이 필요한 요청이 세션 없음·만료(401 UNAUTHENTICATED)로 거절될 때마다, 그 요청을 보낸 시점의
+  /// 세션 세대 번호와 함께 알린다. 받는 쪽은 현재 세대와 다르면 무시해야 한다.
+  Stream<int> get sessionExpired => _sessionExpired.stream;
 
   /// 쓰기 요청의 XSRF 쿠키를 받으려고 먼저 보내는 공개 조회 경로(웹과 같다).
   static const xsrfPrimingPath = '/api/terms?context=SIGNUP';
@@ -156,6 +174,9 @@ class ApiClient {
     bool requireXsrf = false,
     CancelToken? cancelToken,
   }) async {
+    final generation = _sessionGeneration;
+    final token = cancelToken ?? CancelToken();
+    _inFlight.add(token);
     try {
       return await _send(
         method,
@@ -165,15 +186,18 @@ class ApiClient {
         idempotencyKey: idempotencyKey,
         ifMatch: ifMatch,
         requireXsrf: requireXsrf,
-        cancelToken: cancelToken,
+        cancelToken: token,
       );
     } on ApiError catch (error) {
       if (reportSessionExpiry &&
           error.isSessionExpired &&
+          generation == _sessionGeneration &&
           !_sessionExpired.isClosed) {
-        _sessionExpired.add(null);
+        _sessionExpired.add(generation);
       }
       rethrow;
+    } finally {
+      _inFlight.remove(token);
     }
   }
 

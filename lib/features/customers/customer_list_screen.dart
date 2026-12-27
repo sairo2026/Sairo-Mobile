@@ -5,6 +5,7 @@ import '../../core/paged_list.dart';
 import '../../core/widgets/debounced_search_field.dart';
 import '../../core/widgets/info_row.dart';
 import '../../core/widgets/paged_list_body.dart';
+import '../auth/session_scope.dart';
 import 'customer_api.dart';
 import 'customer_detail_screen.dart';
 
@@ -59,6 +60,9 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (lacksPropertyAndCustomerAccess(context)) {
+      return const NoAccessScreen(title: '고객');
+    }
     final searching = _keyword.isNotEmpty;
     return Scaffold(
       appBar: AppBar(title: const Text('고객')),

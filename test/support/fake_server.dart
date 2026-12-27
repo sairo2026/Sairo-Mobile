@@ -90,6 +90,19 @@ class FakeSairoServer implements HttpClientAdapter {
       return jsonBody(403, errorBody('FORBIDDEN'), cookies: cookies);
     }
     final hasSession = signedIn && cookie.contains('SESSION=sess-1');
+    // 실제 서버(ReconsentInterceptor)처럼: 약관 재동의가 필요한 계정은 예외 경로 말고는 403 RECONSENT_REQUIRED다.
+    // 예외: GET /api/auth/context, GET /api/me/session, POST /api/auth/logout 등. XSRF 쿠키를 받으려는
+    // 공개 조회(GET /api/terms)는 결과를 쓰지 않으므로 여기서는 열어 둔다.
+    if (hasSession &&
+        context['reconsentRequired'] == true &&
+        !const {
+          'GET /api/auth/context',
+          'GET /api/me/session',
+          'POST /api/auth/logout',
+          'GET /api/terms',
+        }.contains('${options.method} $path')) {
+      return jsonBody(403, errorBody('RECONSENT_REQUIRED'));
+    }
     switch ('${options.method} $path') {
       case 'POST /api/auth/login':
         final data = options.data as Map;

@@ -6,6 +6,7 @@ import '../../core/paged_list.dart';
 import '../../core/widgets/debounced_search_field.dart';
 import '../../core/widgets/info_row.dart';
 import '../../core/widgets/paged_list_body.dart';
+import '../auth/session_scope.dart';
 import 'property_api.dart';
 import 'property_detail_screen.dart';
 
@@ -60,6 +61,9 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (lacksPropertyAndCustomerAccess(context)) {
+      return const NoAccessScreen(title: '매물');
+    }
     final searching = _keyword.isNotEmpty;
     return Scaffold(
       appBar: AppBar(title: const Text('매물')),

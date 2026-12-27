@@ -113,19 +113,59 @@ class SessionInfo {
         _ => null,
       };
 
+  /// 계정 번호를 알 수 없는 세션(약관 재동의 필요 계정은 `/api/me`가 막혀 번호·이름을 받을 수 없다).
+  static const unknownUserId = 0;
+
+  bool get identityKnown => userId != unknownUserId;
+
+  /// 화면 상태·불러온 데이터를 이어 써도 되는 같은 접근 권한인지 가리는 값. 계정·사무소·역할·접근 상태·약관 재동의
+  /// 필요 여부 가운데 하나라도 바뀌면 달라진다. 계정을 알 수 없는 세션은 항상 서로 다르다(이어 쓰지 않는다).
+  String get accessKey => [
+        identityKnown ? userId : 'unknown-${identityHashCode(this)}',
+        officeId,
+        role?.wire,
+        roleGroup,
+        accessCondition?.wire,
+        reconsentRequired,
+      ].join('|');
+
+  /// 앞선 세션과 같은 계정·같은 접근 권한이라 그 세션의 화면을 이어 써도 되는지.
+  bool continuesAccessOf(SessionInfo other) =>
+      identityKnown && other.identityKnown && accessKey == other.accessKey;
+
   /// `/api/auth/context`와 `/api/me` 응답을 합친다. 형식이 계약과 다르면 [ApiError.contract]를 던진다.
   factory SessionInfo.fromResponses(Object? context, Object? me) {
     if (context is! Map<String, dynamic> || me is! Map<String, dynamic>) {
       throw ApiError.contract();
     }
-    final condition = context['accessCondition'];
     final userId = me['userId'];
     final name = me['displayName'];
-    if (condition is! String ||
-        condition.isEmpty ||
-        userId is! num ||
-        name is! String ||
-        name.trim().isEmpty) {
+    if (userId is! num || name is! String || name.trim().isEmpty) {
+      throw ApiError.contract();
+    }
+    return _fromContext(context, userId.toInt(), name.trim());
+  }
+
+  /// 약관 재동의가 필요한 계정: 서버는 `/api/me`를 막고(403 `RECONSENT_REQUIRED`) `/api/auth/context`만 열어 둔다.
+  /// 이때는 context만으로 세션을 만들며 `reconsentRequired`가 true가 아니면 계약 오류다.
+  factory SessionInfo.fromContextOnly(Object? context) {
+    if (context is! Map<String, dynamic>) {
+      throw ApiError.contract();
+    }
+    final session = _fromContext(context, unknownUserId, '');
+    if (!session.reconsentRequired) {
+      throw ApiError.contract();
+    }
+    return session;
+  }
+
+  static SessionInfo _fromContext(
+    Map<String, dynamic> context,
+    int userId,
+    String displayName,
+  ) {
+    final condition = context['accessCondition'];
+    if (condition is! String || condition.isEmpty) {
       throw ApiError.contract();
     }
     final office = context['officeName'];
@@ -137,8 +177,8 @@ class SessionInfo {
     final officeId = optId(context, 'officeId');
     final reconsent = optBool(context, 'reconsentRequired') ?? false;
     return SessionInfo(
-      userId: userId.toInt(),
-      displayName: name.trim(),
+      userId: userId,
+      displayName: displayName,
       accessCondition: AccessCondition.parse(condition),
       officeName: office is String && office.trim().isNotEmpty
           ? office.trim()

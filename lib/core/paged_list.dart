@@ -27,8 +27,8 @@ PageResult<T> parseSlicePage<T>(Object? body, T Function(Object? item) map) {
   final items = reqList(json, 'items', map);
   final hasNext = reqBool(json, 'hasNext');
   final next = optRawString(json, 'nextCursor');
-  // 다음 쪽이 있다면 이어 읽을 표지가 있어야 하고, 없다면 표지도 없어야 한다.
-  if (hasNext == (next == null || next.isEmpty)) {
+  // 다음 쪽이 있다면 비어 있지 않은 표지가 있어야 하고, 없다면 표지는 null이어야 한다(빈 문자열도 오류).
+  if (hasNext ? (next == null || next.trim().isEmpty) : next != null) {
     throw ApiError.contract();
   }
   return PageResult(items: items, hasNext: hasNext, nextToken: next);
@@ -143,7 +143,15 @@ class PagedList<T> extends ChangeNotifier {
       _total = page.total;
       _loaded = true;
     } on RequestCancelledException {
-      return;
+      // 다른 읽기가 대신한 것이 아니라 세션이 바뀌어 취소된 요청이다. 멈춰 있지 않도록 다시 시도할 수 있게 알린다.
+      if (generation != _generation || _disposed) {
+        return;
+      }
+      if (keepItems) {
+        _refreshError = ApiError.network();
+      } else {
+        _error = ApiError.network();
+      }
     } on Object catch (error) {
       if (generation != _generation || _disposed) {
         return;
@@ -190,7 +198,11 @@ class PagedList<T> extends ChangeNotifier {
       _nextToken = page.nextToken;
       _total = page.total ?? _total;
     } on RequestCancelledException {
-      return;
+      // 다른 읽기가 대신한 것이 아니라 세션이 바뀌어 취소된 요청이다. 멈춰 있지 않도록 다시 시도할 수 있게 알린다.
+      if (generation != _generation || _disposed) {
+        return;
+      }
+      _moreError = ApiError.network();
     } on Object catch (error) {
       if (generation != _generation || _disposed) {
         return;
@@ -257,7 +269,11 @@ class ResourceState<T> extends ChangeNotifier {
       }
       _value = result;
     } on RequestCancelledException {
-      return;
+      // 다른 읽기가 대신한 것이 아니라 세션이 바뀌어 취소된 요청이다. 멈춰 있지 않도록 다시 시도할 수 있게 알린다.
+      if (generation != _generation || _disposed) {
+        return;
+      }
+      _error = ApiError.network();
     } on Object catch (error) {
       if (generation != _generation || _disposed) {
         return;

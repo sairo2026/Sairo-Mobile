@@ -150,7 +150,8 @@ class _AuthGateState extends State<AuthGate> {
                 child: below == null
                     ? const SizedBox.shrink()
                     : KeyedSubtree(
-                        key: ValueKey(below.userId),
+                        // 계정·사무소·역할·접근 상태·약관 재동의 여부 가운데 하나라도 바뀌면 이전 화면 스택과 데이터를 모두 버린다.
+                        key: ValueKey(below.accessKey),
                         child: _signedIn(context, below),
                       ),
               ),

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/api_client.dart';
 import '../auth/auth_controller.dart';
 import '../auth/session_info.dart';
+import '../auth/session_scope.dart';
 import '../customers/customer_api.dart';
 import '../customers/customer_list_screen.dart';
 import '../home/home_summary.dart';
@@ -30,13 +31,13 @@ enum ShellTab {
 /// 업무 데이터를 읽을 수 없는 접근 상태에서는 홈과 더보기만 둔다.
 /// 연결된 화면이 없는 방문 조율 같은 항목은 탭에 두지 않는다.
 List<ShellTab> shellTabsFor(SessionInfo session) => [
-      ShellTab.home,
-      if (session.canViewPropertiesAndCustomers) ...[
-        ShellTab.properties,
-        ShellTab.customers,
-      ],
-      ShellTab.more,
-    ];
+  ShellTab.home,
+  if (session.canViewPropertiesAndCustomers) ...[
+    ShellTab.properties,
+    ShellTab.customers,
+  ],
+  ShellTab.more,
+];
 
 /// 로그인한 사람의 화면 틀. 하단 탭 화면들은 처음 열 때 만들고(열기 전에는 요청을 보내지 않는다)
 /// 이후에는 상태를 유지한다. 상세 화면은 이 안의 자체 내비게이터에 쌓여서, 세션이 만료돼 로그인 화면이
@@ -59,8 +60,9 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   final _navigatorKey = GlobalKey<NavigatorState>();
-  late final ValueNotifier<SessionInfo> _session =
-      ValueNotifier(widget.session);
+  late final ValueNotifier<SessionInfo> _session = ValueNotifier(
+    widget.session,
+  );
 
   @override
   void didUpdateWidget(AppShell oldWidget) {
@@ -78,18 +80,21 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    return NavigatorPopHandler(
-      onPopWithResult: (_) => _navigatorKey.currentState?.maybePop(),
-      child: Navigator(
-        key: _navigatorKey,
-        onGenerateRoute: (settings) => MaterialPageRoute<void>(
-          settings: settings,
-          builder: (_) => ValueListenableBuilder<SessionInfo>(
-            valueListenable: _session,
-            builder: (context, session, _) => _TabsScaffold(
-              session: session,
-              controller: widget.controller,
-              client: widget.client,
+    return SessionScope(
+      session: _session,
+      child: NavigatorPopHandler(
+        onPopWithResult: (_) => _navigatorKey.currentState?.maybePop(),
+        child: Navigator(
+          key: _navigatorKey,
+          onGenerateRoute: (settings) => MaterialPageRoute<void>(
+            settings: settings,
+            builder: (_) => ValueListenableBuilder<SessionInfo>(
+              valueListenable: _session,
+              builder: (context, session, _) => _TabsScaffold(
+                session: session,
+                controller: widget.controller,
+                client: widget.client,
+              ),
             ),
           ),
         ),
@@ -132,31 +137,29 @@ class _TabsScaffoldState extends State<_TabsScaffold> {
   void _openTasks() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => TaskListScreen(
-          session: widget.session,
-          repository: _tasks,
-        ),
+        builder: (_) =>
+            TaskListScreen(session: widget.session, repository: _tasks),
       ),
     );
   }
 
   Widget _page(ShellTab tab) => switch (tab) {
-        ShellTab.home => HomeScreen(
-            session: widget.session,
-            repository: _home,
-            onOpenTasks: _openTasks,
-          ),
-        ShellTab.properties => PropertyListScreen(repository: _properties),
-        ShellTab.customers => CustomerListScreen(repository: _customers),
-        ShellTab.more => ListenableBuilder(
-            listenable: widget.controller,
-            builder: (context, _) => MoreScreen(
-              session: widget.session,
-              signingOut: widget.controller.busy,
-              onSignOut: widget.controller.signOut,
-            ),
-          ),
-      };
+    ShellTab.home => HomeScreen(
+      session: widget.session,
+      repository: _home,
+      onOpenTasks: _openTasks,
+    ),
+    ShellTab.properties => PropertyListScreen(repository: _properties),
+    ShellTab.customers => CustomerListScreen(repository: _customers),
+    ShellTab.more => ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) => MoreScreen(
+        session: widget.session,
+        signingOut: widget.controller.busy,
+        onSignOut: widget.controller.signOut,
+      ),
+    ),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -171,10 +174,7 @@ class _TabsScaffoldState extends State<_TabsScaffold> {
               Offstage(
                 key: ValueKey(tab),
                 offstage: tab != current,
-                child: TickerMode(
-                  enabled: tab == current,
-                  child: _page(tab),
-                ),
+                child: TickerMode(enabled: tab == current, child: _page(tab)),
               ),
         ],
       ),

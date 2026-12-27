@@ -6,6 +6,7 @@ import '../../core/format.dart';
 import '../../core/paged_list.dart';
 import '../../core/widgets/info_row.dart';
 import '../../core/widgets/status_views.dart';
+import '../auth/session_scope.dart';
 import 'customer_api.dart';
 
 /// 고객 상세(읽기 전용). 전화번호는 화면에 보이기만 하고 로그·클립보드·전화 앱으로 넘기지 않는다.
@@ -43,6 +44,9 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (lacksPropertyAndCustomerAccess(context)) {
+      return const NoAccessScreen(title: '고객 상세');
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('고객 상세')),
       body: SafeArea(

@@ -43,7 +43,10 @@ void main() {
       expect(optString(<String, dynamic>{}, 'a'), isNull);
       expect(optString({'a': null}, 'a'), isNull);
       expect(optString({'a': '  값 '}, 'a'), '값');
-      expect(optString({'a': '   '}, 'a'), isNull);
+      // 빈 문자열·공백뿐인 문자열은 "없음"이 아니라 계약 오류다(서버는 빈 값을 null로 저장한다).
+      for (final blank in ['', ' ', '   ', '\t', '\n']) {
+        expect(() => optString({'a': blank}, 'a'), throwsContract, reason: '"$blank"');
+      }
       for (final bad in [1, true, <Object?>[], <String, Object?>{}]) {
         expect(() => optString({'a': bad}, 'a'), throwsContract, reason: '$bad');
       }
@@ -246,6 +249,32 @@ void main() {
       expect(() => parseCustomerSlice({'hasNext': false}), throwsContract);
     });
 
+    test('쪽 응답: 빈·공백 커서는 어느 경우에도 계약 오류다', () {
+      // 다음 쪽이 없는데 빈 문자열 커서가 와도 "표지 없음"으로 보지 않는다.
+      expect(() => parseCustomerSlice(slice([customerItem()], next: '')), throwsContract);
+      expect(() => parseCustomerSlice(slice([customerItem()], next: ' ')), throwsContract);
+      expect(() => parseCustomerSlice(slice([customerItem()], hasNext: true, next: '')), throwsContract);
+      expect(() => parseCustomerSlice(slice([customerItem()], hasNext: true, next: ' ')), throwsContract);
+      expect(() => parseCustomerSlice(slice([customerItem()], hasNext: true, next: '\n')), throwsContract);
+      expect(() => parsePropertySlice(slice([propertyItem()], next: '')), throwsContract);
+      expect(() => parsePropertySlice(slice([propertyItem()], hasNext: true, next: ' ')), throwsContract);
+      // 커서는 서버가 준 그대로(앞뒤 공백 포함) 되돌려 보낸다.
+      expect(
+        parseCustomerSlice(slice([customerItem()], hasNext: true, next: ' ab= ')).nextToken,
+        ' ab= ',
+      );
+    });
+
+    test('목록 항목: 연락처는 키 없음·null만 없음이고 빈 문자열은 계약 오류다', () {
+      expect(() => CustomerSummary.fromJson(customerItem(phone: '')), throwsContract);
+      expect(() => CustomerSummary.fromJson(customerItem(phone: '  ')), throwsContract);
+      expect(() => CustomerDetail.fromJson({...customerDetail(), 'memo': ''}), throwsContract);
+      expect(() => CustomerDetail.fromJson({...customerDetail(), 'email': ' '}), throwsContract);
+      expect(() => PropertySummary.fromJson({...propertyItem(), 'addressDetail': ''}), throwsContract);
+      expect(() => PropertyDetail.fromJson({...propertyDetail(), 'memo': ' '}), throwsContract);
+      expect(() => TaskItem.fromJson(taskItem(memo: '')), throwsContract);
+    });
+
     test('목록 항목: 연락처는 키 없음·null만 없음이다', () {
       expect(CustomerSummary.fromJson(customerItem(phone: null)).phone, isNull);
       expect(CustomerSummary.fromJson({...customerItem()}..remove('phone')).phone, isNull);
@@ -363,6 +392,54 @@ void main() {
       expect(parse({'accessCondition': 'ACTIVE', 'reconsentRequired': null}).reconsentRequired, false);
       expect(parse({'accessCondition': 'ACTIVE', 'reconsentRequired': true}).reconsentRequired, true);
       expect(() => parse({'accessCondition': 'ACTIVE', 'reconsentRequired': 'true'}), throwsContract);
+    });
+
+    test('약관 재동의 계정은 context만으로 세션을 만들고 계정을 알 수 없는 세션은 이어 쓰지 않는다', () {
+      final context = {
+        'accessCondition': 'ACTIVE',
+        'officeId': 3,
+        'officeName': '가나다 공인중개사사무소',
+        'role': 'OWNER',
+        'roleGroup': 'OWNER',
+        'reconsentRequired': true,
+      };
+      final session = SessionInfo.fromContextOnly(context);
+      expect(session.reconsentRequired, true);
+      expect(session.identityKnown, false);
+      expect(session.displayName, isEmpty);
+      expect(session.canViewBusinessData, false);
+      expect(shellTabsFor(session).map((t) => t.label), ['홈', '더보기']);
+      // 재동의가 필요하다고 알려 주지 않는 context는 me를 못 받은 이유를 설명하지 못하므로 계약 오류다.
+      expect(
+        () => SessionInfo.fromContextOnly({...context, 'reconsentRequired': false}),
+        throwsContract,
+      );
+      expect(() => SessionInfo.fromContextOnly({...context}..remove('reconsentRequired')), throwsContract);
+      expect(session.continuesAccessOf(session), false);
+    });
+
+    test('같은 계정이어도 사무소·역할·접근 상태·재동의가 바뀌면 이어 쓰지 않는다', () {
+      SessionInfo s({
+        String condition = 'ACTIVE',
+        String role = 'AGENT',
+        int office = 3,
+        bool reconsent = false,
+      }) =>
+          parse({
+            'accessCondition': condition,
+            'role': role,
+            'roleGroup': role == 'OWNER' ? 'OWNER' : 'STAFF',
+            'officeId': office,
+            'reconsentRequired': reconsent,
+          });
+      final base = s();
+      expect(base.continuesAccessOf(s()), true);
+      expect(base.accessKey, s().accessKey);
+      expect(base.continuesAccessOf(s(role: 'DEPUTY')), false);
+      expect(base.continuesAccessOf(s(role: 'OWNER')), false);
+      expect(base.continuesAccessOf(s(office: 4)), false);
+      expect(base.continuesAccessOf(s(condition: 'PAYMENT_OVERDUE')), false);
+      expect(base.continuesAccessOf(s(reconsent: true)), false);
     });
 
     test('접근 상태·역할별 탭과 업무 데이터 접근', () {

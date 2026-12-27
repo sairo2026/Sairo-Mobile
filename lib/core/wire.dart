@@ -37,7 +37,8 @@ String reqText(Json json, String key) {
   return value;
 }
 
-/// 키가 없거나 null이면 null, 문자열이면 앞뒤 공백을 지운 값(빈 문자열은 null), 그 밖의 타입은 계약 오류.
+/// 키가 없거나 null일 때만 "없음"(null). 문자열은 앞뒤 공백을 지운 값을 돌려주고, 빈 문자열·공백뿐인 문자열과
+/// 그 밖의 타입은 계약 오류다(서버는 빈 값을 null로 저장하며 빈 문자열을 내리지 않는다).
 String? optString(Json json, String key) {
   final value = json[key];
   if (value == null) {
@@ -45,7 +46,10 @@ String? optString(Json json, String key) {
   }
   if (value is String) {
     final trimmed = value.trim();
-    return trimmed.isEmpty ? null : trimmed;
+    if (trimmed.isEmpty) {
+      throw ApiError.contract();
+    }
+    return trimmed;
   }
   throw ApiError.contract();
 }

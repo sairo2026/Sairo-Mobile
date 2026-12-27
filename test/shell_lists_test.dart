@@ -7,10 +7,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sairo_mobile/app/app.dart';
 import 'package:sairo_mobile/app/theme.dart';
 import 'package:sairo_mobile/core/api_client.dart';
+import 'package:sairo_mobile/core/api_error.dart';
 import 'package:sairo_mobile/core/error_messages.dart';
+import 'package:sairo_mobile/features/auth/auth_controller.dart';
+import 'package:sairo_mobile/features/auth/auth_repository.dart';
 import 'package:sairo_mobile/features/auth/login_screen.dart';
+import 'package:sairo_mobile/features/auth/session_info.dart';
 import 'package:sairo_mobile/features/customers/customer_api.dart';
 import 'package:sairo_mobile/features/customers/customer_list_screen.dart';
+import 'package:sairo_mobile/features/shell/app_shell.dart';
 
 import 'support/fake_server.dart';
 import 'support/fixtures.dart';
@@ -124,9 +129,44 @@ void main() {
     testWidgets('약관 재동의가 필요하면 업무 탭과 요약을 열지 않는다', (tester) async {
       server.context = staffContext('OWNER', more: {'reconsentRequired': true});
       await openApp(tester);
+      // 서버는 이 계정의 /api/me를 403 RECONSENT_REQUIRED로 막는다. 그래도 세션 조회 실패 화면이 아니라
+      // 약관 재동의 안내가 있는 홈으로 들어온다.
+      expect(server.where('GET', '/api/me').single.path, '/api/me');
+      expect(find.byKey(const Key('login-submit')), findsNothing);
+      expect(find.text('다시 시도'), findsNothing);
       expect(find.text('약관 재동의가 필요합니다'), findsOneWidget);
+      expect(
+        find.textContaining('동의한 뒤 앱에서 다시 로그인하면 이용할 수 있습니다'),
+        findsOneWidget,
+      );
+      expect(find.text('안녕하세요.'), findsOneWidget);
+      expect(find.textContaining('님, 안녕하세요'), findsNothing);
+      expect(navLabel('홈'), findsOneWidget);
+      expect(navLabel('더보기'), findsOneWidget);
       expect(navLabel('매물'), findsNothing);
-      expect(server.where('GET', '/api/home'), isEmpty);
+      expect(navLabel('고객'), findsNothing);
+      for (final path in ['/api/home', '/api/tasks']) {
+        expect(server.where('GET', path), isEmpty, reason: path);
+      }
+      expect(server.where('POST', '/api/customers/slice'), isEmpty);
+      await openTab(tester, '더보기');
+      expect(find.byKey(const Key('logout')), findsOneWidget);
+      expect(find.text('이름'), findsNothing);
+    });
+
+    testWidgets('/api/me가 재동의가 아닌 이유로 거절되면 세션 조회 실패로 처리하고 다시 시도할 수 있다', (tester) async {
+      server.overrides['GET /api/me'] = (_) => jsonBody(403, errorBody('FORBIDDEN'));
+      await openApp(tester);
+      expect(find.text('권한이 없습니다'), findsOneWidget);
+      expect(navLabel('홈'), findsNothing);
+      expect(find.text('로그아웃'), findsOneWidget);
+    });
+
+    testWidgets('context가 재동의 필요를 알려 주지 않는데 /api/me만 재동의로 막으면 세션을 만들지 않는다', (tester) async {
+      server.overrides['GET /api/me'] = (_) => jsonBody(403, errorBody('RECONSENT_REQUIRED'));
+      await openApp(tester);
+      expect(find.text(contractErrorCopy), findsOneWidget);
+      expect(navLabel('홈'), findsNothing);
     });
 
     testWidgets('탭은 처음 열 때 만들어지고 다시 열어도 상태를 유지한다', (tester) async {
@@ -886,6 +926,219 @@ void main() {
       }
       final card = tester.getSize(find.ancestor(of: find.textContaining('아주 긴 이름'), matching: find.byType(InkWell)).first);
       expect(card.height, greaterThanOrEqualTo(56));
+    });
+  });
+
+  group('접근 권한이 바뀐 재로그인과 세션 세대', () {
+    const phone = '010-9999-8888';
+
+    Future<void> openCustomerDetail(WidgetTester tester) async {
+      server.overrides['POST /api/customers/slice'] =
+          (_) => jsonBody(200, sliceBody([customer(7, name: '홍길동')]));
+      server.overrides['GET /api/customers/7'] = (_) => jsonBody(200, {
+            ...customerDetail(),
+            'phone': phone,
+            'email': 'hong@example.com',
+          });
+      await openApp(tester);
+      await openTab(tester, '고객');
+      await settle(tester);
+      await tester.tap(find.text('홍길동'));
+      await settle(tester);
+      expect(find.text(phone), findsOneWidget);
+    }
+
+    Future<void> expireAndSignIn(WidgetTester tester) async {
+      server.expireSession();
+      unawaited(client.send('GET', '/api/me').then<void>((_) {}, onError: (Object _) {}));
+      await settle(tester);
+      expect(find.text(sessionExpiredNoticeCopy), findsOneWidget);
+      await signIn(tester);
+    }
+
+    testWidgets('같은 계정이 권한이 줄어든 채 다시 로그인하면 열려 있던 상세와 개인정보가 트리에서 사라진다', (tester) async {
+      server.context = staffContext('AGENT');
+      await openCustomerDetail(tester);
+
+      server.context = staffContext('DEPUTY');
+      await expireAndSignIn(tester);
+
+      for (final hidden in [true, false]) {
+        // skipOffstage: false로 화면 밖에 남아 있는 위젯까지 찾는다.
+        expect(find.text(phone, skipOffstage: !hidden), findsNothing);
+        expect(find.text('hong@example.com', skipOffstage: !hidden), findsNothing);
+        expect(find.text('고객 상세', skipOffstage: !hidden), findsNothing);
+        expect(find.text('홍길동', skipOffstage: !hidden), findsNothing);
+      }
+      expect(navLabel('고객'), findsNothing);
+      expect(navLabel('매물'), findsNothing);
+      expect(navLabel('홈'), findsOneWidget);
+      expect(find.text('김하나님, 안녕하세요.'), findsOneWidget);
+    });
+
+    testWidgets('역할이 달라지면 권한이 줄지 않아도 이전 화면을 이어 쓰지 않는다', (tester) async {
+      server.context = staffContext('AGENT');
+      await openCustomerDetail(tester);
+
+      server.context = staffContext('OWNER');
+      await expireAndSignIn(tester);
+
+      expect(find.text('고객 상세', skipOffstage: false), findsNothing);
+      expect(find.text(phone, skipOffstage: false), findsNothing);
+      expect(navLabel('고객'), findsOneWidget);
+    });
+
+    testWidgets('접근 상태가 달라지면 이어 쓰지 않는다', (tester) async {
+      await openCustomerDetail(tester);
+
+      server.context = staffContext('OWNER', condition: 'PAYMENT_OVERDUE');
+      await expireAndSignIn(tester);
+
+      expect(find.text('고객 상세', skipOffstage: false), findsNothing);
+      expect(find.text(phone, skipOffstage: false), findsNothing);
+    });
+
+    testWidgets('약관 재동의가 필요해진 채 다시 로그인해도 이전 상세를 이어 쓰지 않는다', (tester) async {
+      await openCustomerDetail(tester);
+
+      server.context = staffContext('OWNER', more: {'reconsentRequired': true});
+      await expireAndSignIn(tester);
+
+      expect(find.text(phone, skipOffstage: false), findsNothing);
+      expect(find.text('고객 상세', skipOffstage: false), findsNothing);
+      expect(find.text('약관 재동의가 필요합니다'), findsOneWidget);
+    });
+
+    testWidgets('같은 계정·같은 권한이면 열려 있던 상세를 그대로 이어 간다', (tester) async {
+      server.context = staffContext('AGENT');
+      await openCustomerDetail(tester);
+
+      await expireAndSignIn(tester);
+
+      expect(find.text('고객 상세'), findsOneWidget);
+      expect(find.text(phone), findsOneWidget);
+    });
+
+    testWidgets('다른 계정이 로그인하면 이전 계정의 상세는 버린다', (tester) async {
+      await openCustomerDetail(tester);
+
+      server.userId = 8;
+      await expireAndSignIn(tester);
+
+      expect(find.text(phone, skipOffstage: false), findsNothing);
+      expect(find.text('고객 상세', skipOffstage: false), findsNothing);
+    });
+
+    testWidgets('상세 화면은 현재 세션 권한을 스스로 다시 확인해 권한이 줄면 내용을 보이지 않는다', (tester) async {
+      server.overrides['GET /api/home'] = (_) => jsonBody(200, server.home);
+      server.overrides['POST /api/customers/slice'] =
+          (_) => jsonBody(200, sliceBody([customer(7, name: '홍길동')]));
+      server.overrides['GET /api/customers/7'] = (_) => jsonBody(200, {
+            ...customerDetail(),
+            'phone': phone,
+          });
+      final controller = AuthController(AuthRepository(client), client);
+      addTearDown(controller.dispose);
+      const agent = SessionInfo(
+        userId: 7,
+        displayName: '김하나',
+        accessCondition: AccessCondition.active,
+        roleGroup: 'STAFF',
+        officeId: 3,
+        role: OfficeRole.agent,
+      );
+      const deputy = SessionInfo(
+        userId: 7,
+        displayName: '김하나',
+        accessCondition: AccessCondition.active,
+        roleGroup: 'STAFF',
+        officeId: 3,
+        role: OfficeRole.deputy,
+      );
+      Widget shell(SessionInfo session) => MaterialApp(
+            theme: buildSairoTheme(),
+            home: AppShell(session: session, controller: controller, client: client),
+          );
+
+      await tester.pumpWidget(shell(agent));
+      await settle(tester);
+      await openTab(tester, '고객');
+      await settle(tester);
+      await tester.tap(find.text('홍길동'));
+      await settle(tester);
+      expect(find.text(phone), findsOneWidget);
+
+      await tester.pumpWidget(shell(deputy));
+      await settle(tester);
+
+      expect(find.text(phone, skipOffstage: false), findsNothing);
+      expect(find.text('권한이 없습니다'), findsOneWidget);
+      expect(find.text('다시 시도'), findsNothing);
+    });
+
+    test('세션 세대: 이전 세션에서 보낸 요청의 늦은 401은 새 세션을 만료시키지 않는다', () async {
+      final controller = AuthController(AuthRepository(client), client);
+      addTearDown(controller.dispose);
+      expect(await controller.signIn('hana@example.com', 'correct-pw'), isNull);
+      expect(controller.status, AuthStatus.signedIn);
+      final firstGeneration = client.sessionGeneration;
+
+      final gate = Completer<ResponseBody>();
+      server.overrides['GET /api/slow'] = (_) => gate.future;
+      final pending = client
+          .send('GET', '/api/slow')
+          .then<Object?>((_) => null, onError: (Object error) => error);
+      await Future<void>.delayed(Duration.zero);
+
+      await controller.signOut();
+      expect(await controller.signIn('hana@example.com', 'correct-pw'), isNull);
+      expect(controller.status, AuthStatus.signedIn);
+      expect(client.sessionGeneration, greaterThan(firstGeneration));
+
+      // 이전 세션에서 보낸 요청이 이제야 401로 돌아온다.
+      gate.complete(jsonBody(401, errorBody('UNAUTHENTICATED')));
+      expect(await pending, anyOf(isA<RequestCancelledException>(), isA<ApiError>()));
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(controller.status, AuthStatus.signedIn);
+      expect(controller.notice, isNull);
+    });
+
+    test('세션 세대: 지금 세션의 401은 그 요청의 세대 번호와 함께 만료로 처리한다', () async {
+      final controller = AuthController(AuthRepository(client), client);
+      addTearDown(controller.dispose);
+      final generations = <int>[];
+      final subscription = client.sessionExpired.listen(generations.add);
+      addTearDown(subscription.cancel);
+      expect(await controller.signIn('hana@example.com', 'correct-pw'), isNull);
+
+      server.overrides['GET /api/now'] = (_) => jsonBody(401, errorBody('UNAUTHENTICATED'));
+      await expectLater(client.send('GET', '/api/now'), throwsA(isA<ApiError>()));
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      expect(generations, [client.sessionGeneration]);
+      expect(controller.status, AuthStatus.signedOut);
+      expect(controller.notice, SignedOutNotice.sessionExpired);
+    });
+
+    test('새 세션을 시작하면 진행 중인 요청은 호출자의 취소 토큰까지 취소된다', () async {
+      final gate = Completer<ResponseBody>();
+      server.overrides['GET /api/slow'] = (_) => gate.future;
+      final token = CancelToken();
+      final pending = client
+          .send('GET', '/api/slow', cancelToken: token)
+          .then<Object?>((_) => null, onError: (Object error) => error);
+      await Future<void>.delayed(Duration.zero);
+      final before = client.sessionGeneration;
+
+      expect(client.startNewSession(), before + 1);
+
+      expect(token.isCancelled, isTrue);
+      gate.complete(jsonBody(200, <String, Object?>{}));
+      expect(await pending, anyOf(isNull, isA<RequestCancelledException>()));
     });
   });
 }

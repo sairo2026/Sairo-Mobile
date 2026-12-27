@@ -32,7 +32,8 @@ class MoreScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
-            InfoRow(label: '이름', value: session.displayName),
+            if (session.displayName.isNotEmpty)
+              InfoRow(label: '이름', value: session.displayName),
             InfoRow(
               label: '사무소',
               value: session.officeName ?? '소속 사무소가 없습니다',

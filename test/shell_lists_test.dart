@@ -200,7 +200,9 @@ void main() {
       await openApp(tester);
       // 서버는 이 계정의 /api/me를 403 RECONSENT_REQUIRED로 막는다. 그래도 세션 조회 실패 화면이 아니라
       // 약관 재동의 안내가 있는 홈으로 들어온다.
-      final login = server.where('POST', '/api/auth/login').single;
+      // XSRF 발급 전 요청은 한 번 재시도될 수 있으므로 로그인 성공 직전의 마지막 시도를 기준으로 본다.
+      final login = server.where('POST', '/api/auth/login').last;
+      expect(server.signedIn, isTrue);
       final me = server.where('GET', '/api/me').toList();
       expect(me, hasLength(2));
       expect(server.requests.indexOf(me.first), lessThan(server.requests.indexOf(login)));

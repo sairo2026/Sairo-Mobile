@@ -88,7 +88,7 @@ class SessionInfo {
   /// 승인된 소속의 사무소 번호. 소속이 없으면 null이다.
   final int? officeId;
 
-  /// 개정된 약관에 다시 동의해야 업무 API를 쓸 수 있는 상태. 키가 없거나 null이면 false다.
+  /// 개정된 약관에 다시 동의해야 업무 API를 쓸 수 있는 상태. 서버가 명시한 참·거짓만 받는다.
   final bool reconsentRequired;
 
   /// 업무 데이터(홈 요약·업무)를 읽을 수 있는 상태. 웹의 접근 판정과 같이 `ACTIVE`와 `PAYMENT_OVERDUE`(읽기만)만
@@ -138,12 +138,7 @@ class SessionInfo {
     if (context is! Map<String, dynamic> || me is! Map<String, dynamic>) {
       throw ApiError.contract();
     }
-    final userId = me['userId'];
-    final name = me['displayName'];
-    if (userId is! num || name is! String || name.trim().isEmpty) {
-      throw ApiError.contract();
-    }
-    return _fromContext(context, userId.toInt(), name.trim());
+    return _fromContext(context, reqId(me, 'userId'), reqText(me, 'displayName'));
   }
 
   /// 약관 재동의가 필요한 계정: 서버는 `/api/me`를 막고(403 `RECONSENT_REQUIRED`) `/api/auth/context`만 열어 둔다.
@@ -168,25 +163,19 @@ class SessionInfo {
     if (condition is! String || condition.isEmpty) {
       throw ApiError.contract();
     }
-    final office = context['officeName'];
-    final group = context['roleGroup'];
     final returnEndsAt = parseInstantOrNull(context['returnPeriodEndsAt']);
-    final restriction = context['restrictionReason'];
-    final removal = context['removalReason'];
     final roleCode = optString(context, 'role');
     final officeId = optId(context, 'officeId');
-    final reconsent = optBool(context, 'reconsentRequired') ?? false;
+    final reconsent = reqBool(context, 'reconsentRequired');
     return SessionInfo(
       userId: userId,
       displayName: displayName,
       accessCondition: AccessCondition.parse(condition),
-      officeName: office is String && office.trim().isNotEmpty
-          ? office.trim()
-          : null,
-      roleGroup: group is String ? group : null,
+      officeName: optString(context, 'officeName'),
+      roleGroup: optString(context, 'roleGroup'),
       returnPeriodEndsAt: returnEndsAt,
-      restrictionReason: restriction is String ? restriction : null,
-      removalReason: removal is String ? removal : null,
+      restrictionReason: optString(context, 'restrictionReason'),
+      removalReason: optString(context, 'removalReason'),
       role: roleCode == null ? null : OfficeRole.parse(roleCode),
       officeId: officeId,
       reconsentRequired: reconsent,

@@ -109,6 +109,22 @@ class PagedList<T> extends ChangeNotifier {
   /// 당겨서 새로고침: 이전 항목을 남긴 채 첫 쪽부터 다시 읽는다. 실패하면 이전 항목을 그대로 둔다.
   Future<void> refresh() => _start(keepItems: _loaded);
 
+  // 권한을 잃으면 새로고침이나 다음 페이지 요청 전의 개인정보도 남기지 않는다.
+  bool _clearIfForbidden(Object error) {
+    if (error is! ApiError || error.statusCode != 403) {
+      return false;
+    }
+    _items = <T>[];
+    _loaded = false;
+    _hasNext = false;
+    _nextToken = null;
+    _total = null;
+    _refreshError = null;
+    _moreError = null;
+    _error = error;
+    return true;
+  }
+
   Future<void> _start({required bool keepItems}) async {
     if (_disposed) {
       return;
@@ -156,7 +172,7 @@ class PagedList<T> extends ChangeNotifier {
       if (generation != _generation || _disposed) {
         return;
       }
-      if (keepItems) {
+      if (keepItems && !_clearIfForbidden(error)) {
         _refreshError = error;
       } else {
         _error = error;
@@ -207,7 +223,9 @@ class PagedList<T> extends ChangeNotifier {
       if (generation != _generation || _disposed) {
         return;
       }
-      _moreError = error;
+      if (!_clearIfForbidden(error)) {
+        _moreError = error;
+      }
     }
     _loadingMore = false;
     _notify();
@@ -277,6 +295,9 @@ class ResourceState<T> extends ChangeNotifier {
     } on Object catch (error) {
       if (generation != _generation || _disposed) {
         return;
+      }
+      if (error is ApiError && error.statusCode == 403) {
+        _value = null;
       }
       _error = error;
     }

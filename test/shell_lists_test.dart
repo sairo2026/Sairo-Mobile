@@ -35,7 +35,7 @@ Future<void> signIn(WidgetTester tester) async {
 }
 
 Map<String, Object?> staffContext(String role, {String condition = 'ACTIVE', Map<String, Object?> more = const {}}) => {
-      'accessCondition': condition,
+      'reconsentRequired': false, 'accessCondition': condition,
       'officeId': 3,
       'officeName': '가나다 공인중개사사무소',
       'role': role,
@@ -146,6 +146,23 @@ void main() {
       expect(find.text(serverMessageSentinel), findsNothing);
       expect(find.text('다시 시도'), findsNothing);
     });
+  });
+
+  testWidgets('재동의 판정 누락 또는 잘못된 계정 번호는 업무 요청 전에 차단한다', (tester) async {
+    for (final missing in [true, false]) {
+      server = FakeSairoServer();
+      client = clientFor(server);
+      if (missing) {
+        server.context.remove('reconsentRequired');
+      } else {
+        server.userId = 0;
+      }
+      await openApp(tester);
+      expect(find.text('다시 시도'), findsOneWidget);
+      expect(server.where('GET', '/api/home'), isEmpty);
+      expect(find.byType(NavigationBar), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   group('하단 탭 셸', () {

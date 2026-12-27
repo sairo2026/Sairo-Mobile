@@ -372,7 +372,7 @@ void main() {
   group('세션의 역할·사무소·약관 재동의', () {
     const me = {'userId': 1, 'displayName': '김하나'};
 
-    SessionInfo parse(Map<String, Object?> context) => SessionInfo.fromResponses(context, me);
+    SessionInfo parse(Map<String, Object?> context) => SessionInfo.fromResponses({'reconsentRequired': false, ...context}, me);
 
     test('role은 알려진 값만 읽고 모르는 값은 권한을 넓히지 않는다', () {
       expect(parse({'accessCondition': 'ACTIVE', 'role': 'OWNER'}).role, OfficeRole.owner);
@@ -388,8 +388,16 @@ void main() {
       expect(parse({'accessCondition': 'ACTIVE', 'officeId': 3}).officeId, 3);
       expect(parse({'accessCondition': 'ACTIVE'}).officeId, isNull);
       expect(() => parse({'accessCondition': 'ACTIVE', 'officeId': '3'}), throwsContract);
-      expect(parse({'accessCondition': 'ACTIVE'}).reconsentRequired, false);
-      expect(parse({'accessCondition': 'ACTIVE', 'reconsentRequired': null}).reconsentRequired, false);
+      expect(() => SessionInfo.fromResponses({'accessCondition': 'ACTIVE'}, me), throwsContract);
+      for (final id in [0, -1, 17.5, '17']) {
+        expect(() => SessionInfo.fromResponses({
+          'accessCondition': 'ACTIVE', 'reconsentRequired': false,
+        }, {...me, 'userId': id}), throwsContract);
+      }
+      for (final field in ['officeName', 'roleGroup', 'removalReason', 'restrictionReason']) {
+        expect(() => parse({'accessCondition': 'ACTIVE', field: 12}), throwsContract);
+      }
+      expect(() => parse({'accessCondition': 'ACTIVE', 'reconsentRequired': null}), throwsContract);
       expect(parse({'accessCondition': 'ACTIVE', 'reconsentRequired': true}).reconsentRequired, true);
       expect(() => parse({'accessCondition': 'ACTIVE', 'reconsentRequired': 'true'}), throwsContract);
     });

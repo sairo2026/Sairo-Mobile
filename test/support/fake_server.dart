@@ -44,7 +44,7 @@ class FakeSairoServer implements HttpClientAdapter {
   int userId = 7;
   String displayName = '김하나';
   Map<String, Object?> context = {
-    'accessCondition': 'ACTIVE',
+    'reconsentRequired': false, 'accessCondition': 'ACTIVE',
     'officeId': 3,
     'officeName': '가나다 공인중개사사무소',
     'role': 'OWNER',

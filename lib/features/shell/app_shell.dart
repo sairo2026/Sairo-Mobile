@@ -179,7 +179,10 @@ class _TabsScaffoldState extends State<_TabsScaffold> {
       repository: _home,
       onOpenTasks: _openTasks,
     ),
-    ShellTab.properties => PropertyListScreen(repository: _properties),
+    ShellTab.properties => PropertyListScreen(
+      repository: _properties,
+      customers: _customers,
+    ),
     ShellTab.customers => CustomerListScreen(repository: _customers),
     ShellTab.visits => VisitListScreen(
       key: ValueKey(widget.session.accessKey),

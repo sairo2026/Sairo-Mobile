@@ -1144,6 +1144,61 @@ void main() {
       expect(find.text('입주'), findsNothing);
     });
 
+    Future<void> openParty(WidgetTester tester, {int responseId = 2}) async {
+      server.overrides['POST /api/properties/slice'] =
+          (_) => jsonBody(200, sliceBody([propertyRow(2)]));
+      server.overrides['GET /api/properties/2'] = (_) => jsonBody(200, {
+            ...propertyDetail(),
+            'propertyId': responseId,
+            'ownerOccupants': [
+              {'customerName': '동명고객', 'role': 'OWNER', 'customerId': 8, 'startDate': '2020-01-01'},
+              {'customerName': '동명고객', 'role': 'OCCUPANT', 'customerId': 7, 'startDate': '2023-01-01'},
+            ],
+          });
+      await openApp(tester);
+      await openTab(tester, '매물');
+      await settle(tester);
+      await tester.tap(find.text('매물2'));
+      await settle(tester);
+    }
+
+    testWidgets('동명이인 중 선택한 점유자만 새로 조회하고 돌아오면 연결을 갱신한다', (tester) async {
+      server.overrides['GET /api/customers/7'] = (_) => jsonBody(200, {
+            ...customerDetail(),
+            'officeId': 3,
+            'phone': '010-1234-5678',
+          });
+      await openParty(tester);
+      expect(server.where('GET', '/api/customers/7'), isEmpty);
+      await tester.tap(find.textContaining('동명고객 · 점유자'));
+      await settle(tester);
+      expect(server.where('GET', '/api/customers/7'), hasLength(1));
+      expect(server.where('GET', '/api/customers/8'), isEmpty);
+      expect(find.text('고객 상세'), findsOneWidget);
+      expect(find.text('전화 걸기'), findsOneWidget);
+      Navigator.of(tester.element(find.text('고객 상세'))).pop();
+      await settle(tester);
+      expect(server.where('GET', '/api/properties/2'), hasLength(2));
+      expect(find.text('매물 상세'), findsOneWidget);
+    });
+
+    testWidgets('소유자 고객 조회가 거부되면 연락처와 전화 동작을 노출하지 않는다', (tester) async {
+      server.overrides['GET /api/customers/8'] =
+          (_) => jsonBody(403, errorBody('FORBIDDEN'));
+      await openParty(tester);
+      await tester.tap(find.textContaining('동명고객 · 소유자'));
+      await settle(tester);
+      expect(find.text('권한이 없습니다'), findsOneWidget);
+      expect(find.text('전화 걸기'), findsNothing);
+      expect(find.text('다시 시도'), findsNothing);
+    });
+
+    testWidgets('요청한 매물과 다른 상세 응답은 연결된 고객을 노출하지 않는다', (tester) async {
+      await openParty(tester, responseId: 9);
+      expect(find.textContaining('동명고객'), findsNothing);
+      expect(find.text('다시 시도'), findsOneWidget);
+    });
+
     testWidgets('매물 목록이 비면 안내하고 권한이 없으면 다시 시도 없이 권한 안내만 보인다', (tester) async {
       server.overrides['POST /api/properties/slice'] = (_) => jsonBody(200, sliceBody([]));
       await openApp(tester);

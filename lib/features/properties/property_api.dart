@@ -2,6 +2,7 @@ import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../../core/api_client.dart';
+import '../../core/api_error.dart';
 import '../../core/format.dart';
 import '../../core/paged_list.dart';
 import '../../core/wire.dart';
@@ -138,12 +139,14 @@ class PropertySummary {
 /// 소유자·점유자 연결 한 건(매물 상세).
 class PropertyParty {
   const PropertyParty({
+    this.customerId,
     required this.customerName,
     required this.role,
     required this.startDate,
     this.endDate,
   });
 
+  final int? customerId;
   final String customerName;
 
   /// `OWNER`·`OCCUPANT`.
@@ -160,6 +163,7 @@ class PropertyParty {
   factory PropertyParty.fromJson(Object? raw) {
     final json = asObject(raw);
     return PropertyParty(
+      customerId: optId(json, 'customerId'),
       customerName: reqText(json, 'customerName'),
       role: reqString(json, 'role'),
       startDate: reqDate(json, 'startDate'),
@@ -276,7 +280,9 @@ class PropertyRepository {
       '/api/properties/$propertyId',
       cancelToken: cancel,
     );
-    return PropertyDetail.fromJson(response.data);
+    final property = PropertyDetail.fromJson(response.data);
+    if (property.propertyId != propertyId) throw ApiError.contract();
+    return property;
   }
 }
 

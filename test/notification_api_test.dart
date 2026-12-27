@@ -84,16 +84,15 @@ void main() {
     expect(server.where('POST', '/api/notifications/read-all'), hasLength(1));
   });
   testWidgets('읽음 처리가 권한 오류면 화면의 알림 내용을 비우고 다시 읽을 수 없다', (tester) async {
-    final server = FakeSairoServer()
-      ..overrides['GET /api/notifications'] = (_) =>
-          jsonBody(200, {
-              'page': 0,
-              'size': 25,
-              'totalElements': 1,
-              'items': [fixture],
-            })
-            ..overrides['POST /api/notifications/7/read'] = (_) =>
-                jsonBody(403, errorBody('FORBIDDEN'));
+    final server = FakeSairoServer();
+    server.overrides['GET /api/notifications'] = (_) => jsonBody(200, {
+      'page': 0,
+      'size': 25,
+      'totalElements': 1,
+      'items': [fixture],
+    });
+    server.overrides['POST /api/notifications/7/read'] = (_) =>
+        jsonBody(403, errorBody('FORBIDDEN'));
     final client = clientFor(server);
     final session = ValueNotifier(
       SessionInfo.fromResponses(

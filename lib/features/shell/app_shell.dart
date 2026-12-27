@@ -8,6 +8,8 @@ import '../auth/session_scope.dart';
 import '../customers/customer_api.dart';
 import '../customers/customer_list_screen.dart';
 import '../home/home_summary.dart';
+import '../notifications/notification_api.dart';
+import '../notifications/notification_screen.dart';
 import '../properties/property_api.dart';
 import '../properties/property_list_screen.dart';
 import '../tasks/task_api.dart';
@@ -160,6 +162,17 @@ class _TabsScaffoldState extends State<_TabsScaffold> {
     );
   }
 
+  void _openNotifications() {
+    if (!widget.session.canViewBusinessData) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => NotificationScreen(
+          repository: NotificationRepository(widget.client),
+        ),
+      ),
+    );
+  }
+
   Widget _page(ShellTab tab) => switch (tab) {
     ShellTab.home => HomeScreen(
       session: widget.session,
@@ -178,6 +191,9 @@ class _TabsScaffoldState extends State<_TabsScaffold> {
         session: widget.session,
         signingOut: widget.controller.busy,
         onSignOut: widget.controller.signOut,
+        onOpenNotifications: widget.session.canViewBusinessData
+            ? _openNotifications
+            : null,
       ),
     ),
   };

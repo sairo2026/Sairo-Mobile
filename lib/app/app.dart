@@ -12,6 +12,9 @@ import 'theme.dart';
 /// 서버 주소. 빌드할 때 `--dart-define=API_BASE_URL=...`로 넣는다(저장소에는 두지 않는다).
 const apiBaseUrl = String.fromEnvironment('API_BASE_URL');
 
+/// 기기의 글자 크기 설정을 따르는 최대 배율.
+const maxTextScale = 1.5;
+
 class SairoApp extends StatelessWidget {
   /// [client]가 없으면(서버 주소가 없거나 https가 아닌 빌드) 요청을 만들지 않고 안내 화면만 보인다.
   const SairoApp({super.key, this.client});
@@ -25,6 +28,11 @@ class SairoApp extends StatelessWidget {
       title: '사이로',
       debugShowCheckedModeBanner: false,
       theme: buildSairoTheme(),
+      // 글자 크기는 기기 설정을 따르되 1.5배까지만 키운다(그 이상이면 화면이 깨진다).
+      builder: (context, child) => MediaQuery.withClampedTextScaling(
+        maxScaleFactor: maxTextScale,
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: api == null ? const _ConfigMissingScreen() : AuthGate(client: api),
     );
   }
@@ -96,7 +104,11 @@ class _AuthGateState extends State<AuthGate> {
     final builder = widget.signedInBuilder;
     return builder != null
         ? builder(context, session, _controller)
-        : AppShell(session: session, controller: _controller);
+        : AppShell(
+            session: session,
+            controller: _controller,
+            client: widget.client,
+          );
   }
 
   Widget _overlay(BuildContext context) {
@@ -138,7 +150,8 @@ class _AuthGateState extends State<AuthGate> {
                 child: below == null
                     ? const SizedBox.shrink()
                     : KeyedSubtree(
-                        key: ValueKey(below.userId),
+                        // 계정·사무소·역할·접근 상태·약관 재동의 여부 가운데 하나라도 바뀌면 이전 화면 스택과 데이터를 모두 버린다.
+                        key: ValueKey(below.accessKey),
                         child: _signedIn(context, below),
                       ),
               ),

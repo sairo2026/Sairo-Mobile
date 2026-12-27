@@ -14,6 +14,7 @@ import 'package:sairo_mobile/features/auth/session_info.dart';
 import 'package:sairo_mobile/features/shell/home_screen.dart';
 
 import 'support/fake_server.dart';
+import 'support/shell_helpers.dart';
 
 Future<void> settle(WidgetTester tester) async {
   for (var i = 0; i < 20; i++) {
@@ -267,7 +268,7 @@ void main() {
       await tester.pumpWidget(SairoApp(client: client));
       await settle(tester);
       await submit(tester);
-      await tester.tap(find.byKey(const Key('logout')));
+      await tapLogout(tester);
       await settle(tester);
 
       TextEditingController field(String key) =>
@@ -309,12 +310,14 @@ void main() {
       String? reason,
       String? removal,
     })>[
+      // ACTIVE는 역할을 알 수 있으면 홈이 이 안내 대신 업무 요약을 보인다(아래 '홈' 시험). 이 안내는 역할을
+      // 확인하지 못한 경우에만 쓰이며, 웹에서 할 수 있는 일을 약속하지 않는다.
       for (final g in ['OWNER', 'STAFF', null])
         (
           condition: AccessCondition.active,
           group: g,
-          title: '업무는 사이로 웹에서 이용해 주세요',
-          web: '업무 기능은 사이로 웹(PC·모바일 브라우저)에서 이용할 수 있습니다.',
+          title: '계정의 역할을 확인하지 못했습니다',
+          web: null,
           extra: null,
           reason: null,
           removal: null,
@@ -537,7 +540,7 @@ void main() {
       for (final entry in bad.entries) {
         expect(
           () => SessionInfo.fromResponses({
-            'accessCondition': 'PAYMENT_OVERDUE',
+            'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
             'returnPeriodEndsAt': entry.value,
           }, me),
           throwsA(isA<ApiError>().having((e) => e.isContractError, 'contract', true)),
@@ -560,13 +563,13 @@ void main() {
       };
       for (final entry in good.entries) {
         final info = SessionInfo.fromResponses({
-          'accessCondition': 'PAYMENT_OVERDUE',
+          'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
           'returnPeriodEndsAt': entry.key,
         }, me);
         expect(info.returnPeriodEndsAt, entry.value, reason: entry.key);
       }
       final leap = SessionInfo.fromResponses({
-        'accessCondition': 'PAYMENT_OVERDUE',
+        'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
         'returnPeriodEndsAt': '2028-02-29T00:30:00+09:00',
       }, me);
       expect(formatKstDateTime(leap.returnPeriodEndsAt!), '2028년 2월 29일 00:30');
@@ -575,8 +578,8 @@ void main() {
     test('returnPeriodEndsAt 키가 없거나 null일 때만 반환 기간이 아니다', () {
       const me = {'userId': 1, 'displayName': '김하나'};
       for (final context in [
-        {'accessCondition': 'PAYMENT_OVERDUE'},
-        {'accessCondition': 'PAYMENT_OVERDUE', 'returnPeriodEndsAt': null},
+        {'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE'},
+        {'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE', 'returnPeriodEndsAt': null},
       ]) {
         final info = SessionInfo.fromResponses(context, me);
         expect(info.returnPeriodEndsAt, isNull);
@@ -584,7 +587,7 @@ void main() {
       }
       expect(
         SessionInfo.fromResponses({
-          'accessCondition': 'PAYMENT_OVERDUE',
+          'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
           'returnPeriodEndsAt': '2027-01-25T15:30:00Z',
         }, me).returnPeriodEndsAt,
         DateTime.utc(2027, 1, 25, 15, 30),
@@ -597,7 +600,7 @@ void main() {
     test('서버가 실제로 내리는 상태·roleGroup 조합을 서버 응답 모양 그대로 읽어 안내한다', () {
       const me = {'userId': 1, 'displayName': '김하나'};
       Map<String, Object?> ctx(String condition, String? group, {Map<String, Object?> more = const {}}) => {
-            'accessCondition': condition,
+            'reconsentRequired': false, 'accessCondition': condition,
             'officeId': group == null ? null : 3,
             'officeName': group == null ? null : '가나다 공인중개사사무소',
             'role': group == null ? null : (group == 'OWNER' ? 'OWNER' : 'AGENT'),
@@ -609,7 +612,6 @@ void main() {
         (ctx('OFFICE_UNDER_REVIEW', null), '사무소 인증을 심사하고 있습니다', true),
         (ctx('REMOVED', null, more: {'removalReason': 'RESIGNED'}), '사무소에서 나가셨습니다', false),
         for (final g in ['OWNER', 'STAFF']) ...[
-          (ctx('ACTIVE', g), '업무는 사이로 웹에서 이용해 주세요', true),
           (ctx('PAYMENT_OVERDUE', g), '결제가 지연되어 읽기만 가능합니다', true),
           (
             ctx('PAYMENT_OVERDUE', g, more: {'returnPeriodEndsAt': '2027-01-26T00:30:00+09:00'}),
@@ -636,7 +638,7 @@ void main() {
     test('세션 응답의 returnPeriodEndsAt·사유 필드를 읽는다', () {
       const me = {'userId': 1, 'displayName': '김하나'};
       final withEnd = SessionInfo.fromResponses({
-        'accessCondition': 'PAYMENT_OVERDUE',
+        'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
         'roleGroup': 'OWNER',
         'returnPeriodEndsAt': '2027-01-26T09:30:00+09:00',
       }, me);
@@ -644,7 +646,7 @@ void main() {
       expect(formatKstDateTime(withEnd.returnPeriodEndsAt!), '2027년 1월 26일 09:30');
 
       final without = SessionInfo.fromResponses({
-        'accessCondition': 'PAYMENT_OVERDUE',
+        'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
         'returnPeriodEndsAt': null,
         'restrictionReason': 'REVOKED',
         'removalReason': 'RESIGNED',
@@ -657,7 +659,7 @@ void main() {
 
     testWidgets('로그인 뒤 홈: 구독 종료 후 반환 기간 계정은 미납이 아니라 반환 기간으로 안내한다', (tester) async {
       server.context = {
-        'accessCondition': 'PAYMENT_OVERDUE',
+        'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
         'officeName': '가나다 공인중개사사무소',
         'roleGroup': 'OWNER',
         'returnPeriodEndsAt': '2027-01-26T09:30:00+09:00',
@@ -673,7 +675,7 @@ void main() {
 
     testWidgets('로그인 뒤 홈: 반환 기간이 아닌 PAYMENT_OVERDUE는 미납 안내다', (tester) async {
       server.context = {
-        'accessCondition': 'PAYMENT_OVERDUE',
+        'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
         'officeName': '가나다 공인중개사사무소',
         'roleGroup': 'STAFF',
       };
@@ -685,13 +687,32 @@ void main() {
       expect(find.textContaining('데이터 반환 기간'), findsNothing);
     });
 
-    testWidgets('업무 가능(ACTIVE) 계정의 홈에도 웹 이용 안내가 보인다', (tester) async {
+    testWidgets('업무 가능(ACTIVE) 계정의 홈은 웹 전용 안내 대신 오늘 요약을 보인다', (tester) async {
       await tester.pumpWidget(SairoApp(client: client));
       await settle(tester);
       await submit(tester);
 
-      expect(find.text('업무는 사이로 웹에서 이용해 주세요'), findsOneWidget);
-      expect(find.textContaining(webOnlyNote), findsOneWidget);
+      expect(find.text('업무는 사이로 웹에서 이용해 주세요'), findsNothing);
+      expect(find.textContaining('아직 업무 화면이 없습니다'), findsNothing);
+      expect(find.text('오늘 방문 일정 0건'), findsOneWidget);
+      expect(find.text('오늘까지 마감인 미완료 업무 0건'), findsOneWidget);
+    });
+
+    testWidgets('ACTIVE여도 역할을 알 수 없으면 업무 화면을 열지 않고 사실대로 안내한다', (tester) async {
+      server.context = {
+        'reconsentRequired': false, 'accessCondition': 'ACTIVE',
+        'officeId': 3,
+        'officeName': '가나다 공인중개사사무소',
+        'role': 'SOMETHING_NEW',
+        'roleGroup': 'STAFF',
+      };
+      await tester.pumpWidget(SairoApp(client: client));
+      await settle(tester);
+      await submit(tester);
+
+      expect(find.text('계정의 역할을 확인하지 못했습니다'), findsOneWidget);
+      expect(find.text('매물'), findsNothing);
+      expect(server.where('GET', '/api/home'), isEmpty);
     });
   });
 }

@@ -1,0 +1,214 @@
+import 'package:dio/dio.dart' show CancelToken;
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/theme.dart';
+import '../../core/format.dart';
+import '../../core/paged_list.dart';
+import '../../core/widgets/info_row.dart';
+import '../../core/widgets/paged_list_body.dart';
+import '../auth/session_info.dart';
+import 'task_api.dart';
+import 'task_detail_screen.dart';
+
+/// 업무 목록(읽기 전용). 중개보조원은 서버가 본인 업무만 주므로 담당자 조건을 보내지 않고,
+/// 대표·소속공인중개사는 전체 업무 또는 내 업무로 거를 수 있다.
+class TaskListScreen extends StatefulWidget {
+  const TaskListScreen({
+    super.key,
+    required this.session,
+    required this.repository,
+  });
+
+  final SessionInfo session;
+  final TaskRepository repository;
+
+  @override
+  State<TaskListScreen> createState() => _TaskListScreenState();
+}
+
+class _TaskListScreenState extends State<TaskListScreen> {
+  late final PagedList<TaskItem> _list = PagedList(
+    fetch: _fetch,
+    idOf: (task) => task.taskId,
+  );
+  TaskStatusFilter _status = TaskStatusFilter.todo;
+  bool _mine = false;
+  MyMembership? _membership;
+
+  bool get _canFilterAssignee => widget.session.role != OfficeRole.deputy;
+
+  @override
+  void initState() {
+    super.initState();
+    _list.reload();
+  }
+
+  @override
+  void dispose() {
+    _list.dispose();
+    super.dispose();
+  }
+
+  Future<PageResult<TaskItem>> _fetch(String? token, CancelToken cancel) async {
+    int? assignee;
+    if (_canFilterAssignee && _mine) {
+      // 내 소속 번호를 확인하기 전에는 담당자 조건 없이 목록을 부르지 않는다.
+      final membership = _membership ??
+          await widget.repository.myMembership(widget.session, cancel);
+      _membership = membership;
+      assignee = membership.membershipId;
+    }
+    return widget.repository.list(
+      page: token == null ? 0 : int.parse(token),
+      status: _status,
+      assigneeMembershipId: assignee,
+      cancel: cancel,
+    );
+  }
+
+  void _selectStatus(TaskStatusFilter status) {
+    if (status == _status) {
+      return;
+    }
+    setState(() => _status = status);
+    _list.reload();
+  }
+
+  void _selectMine(bool mine) {
+    if (mine == _mine) {
+      return;
+    }
+    setState(() => _mine = mine);
+    _list.reload();
+  }
+
+  void _open(TaskItem task) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => TaskDetailScreen(task: task)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('업무')),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final status in TaskStatusFilter.values)
+                        ChoiceChip(
+                          key: Key('task-status-${status.name}'),
+                          label: Text(status.label),
+                          selected: _status == status,
+                          onSelected: (_) => _selectStatus(status),
+                        ),
+                    ],
+                  ),
+                  if (_canFilterAssignee)
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        ChoiceChip(
+                          key: const Key('task-assignee-all'),
+                          label: const Text('전체 담당자'),
+                          selected: !_mine,
+                          onSelected: (_) => _selectMine(false),
+                        ),
+                        ChoiceChip(
+                          key: const Key('task-assignee-mine'),
+                          label: const Text('내 업무'),
+                          selected: _mine,
+                          onSelected: (_) => _selectMine(true),
+                        ),
+                      ],
+                    )
+                  else
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text(
+                        '본인에게 배정된 업무만 보입니다.',
+                        style: TextStyle(color: SairoColors.ink2),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: PagedListBody<TaskItem>(
+                list: _list,
+                emptyTitle: '표시할 업무가 없습니다.',
+                emptyBody: _mine
+                    ? '내 업무 가운데 이 조건에 맞는 업무가 없습니다.'
+                    : '선택한 조건에 맞는 업무가 없습니다.',
+                summary: ListenableBuilder(
+                  listenable: _list,
+                  builder: (context, _) {
+                    final total = _list.total;
+                    return total == null
+                        ? const SizedBox.shrink()
+                        : Text(
+                            '총 ${formatCount(total)}건',
+                            style: const TextStyle(color: SairoColors.ink2),
+                          );
+                  },
+                ),
+                itemBuilder: (context, task) => _TaskCard(
+                  task: task,
+                  onTap: () => _open(task),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TaskCard extends StatelessWidget {
+  const _TaskCard({required this.task, required this.onTap});
+
+  final TaskItem task;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final due = '${formatCalendarDate(task.dueDate)}'
+        '${task.dueTime == null ? '' : ' ${task.dueTime}'}까지';
+    final meta = [
+      due,
+      if (task.statusLabel != null) task.statusLabel!,
+      if (task.assigneeName.isNotEmpty) task.assigneeName,
+    ].join(' · ');
+    return SectionCard(
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            task.title,
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
+          ),
+          const SizedBox(height: 4),
+          Text(meta, style: const TextStyle(color: SairoColors.ink2)),
+          if (task.sourceLabel != null && task.sourceType != 'MANUAL')
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                task.sourceLabel!,
+                style: const TextStyle(color: SairoColors.ink2, fontSize: 13),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

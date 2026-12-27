@@ -179,3 +179,68 @@ class ErrorView extends StatelessWidget {
     );
   }
 }
+
+/// 목록이 비었을 때의 안내. 당겨서 새로고침이 되도록 스크롤 가능한 목록 안에 넣어 쓴다.
+class EmptyView extends StatelessWidget {
+  const EmptyView({super.key, required this.title, this.body});
+
+  final String title;
+  final String? body;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Semantics(
+        container: true,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Text(
+              title,
+              style: Theme.of(context).textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+            if (body != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                body!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: SairoColors.ink2),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 화면 일부(목록 안·카드 안)에서 쓰는 오류 안내. 전체 화면 오류인 [ErrorView]와 달리 스크롤 영역 안에 넣을 수 있다.
+class InlineError extends StatelessWidget {
+  const InlineError({super.key, required this.error, this.onRetry});
+
+  final Object error;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final retryable = classifyError(error) != ErrorKind.forbidden;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ErrorBanner(copy: describeError(error)),
+        if (onRetry != null && retryable)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+              onPressed: onRetry,
+              child: const Text('다시 시도'),
+            ),
+          ),
+      ],
+    );
+  }
+}

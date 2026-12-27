@@ -5,6 +5,8 @@ import '../../core/api_client.dart';
 import '../../core/api_error.dart';
 import '../../core/paged_list.dart';
 import '../../core/wire.dart';
+import '../auth/session_info.dart';
+import '../tasks/task_api.dart';
 
 /// 고객 역할 표시 이름. 이 앱이 모르는 값이면 null이라 표시하지 않는다.
 String? customerRoleLabel(String role) => switch (role) {
@@ -127,6 +129,8 @@ class CustomerDetail {
     this.memo,
     this.archived = false,
     this.mergedIntoCustomerId,
+    this.officeId,
+    this.version,
   });
 
   final int customerId;
@@ -144,6 +148,8 @@ class CustomerDetail {
   final String? memo;
   final bool archived;
   final int? mergedIntoCustomerId;
+  final int? officeId;
+  final int? version;
 
   /// 다른 고객으로 합쳐진 고객. 서버는 200으로 이 상태와 합쳐진 고객 번호를 돌려준다.
   bool get merged => status == 'MERGED';
@@ -171,6 +177,8 @@ class CustomerDetail {
       memo: optString(json, 'memo'),
       archived: status == 'ARCHIVED' || deletedAt != null,
       mergedIntoCustomerId: mergedInto,
+      officeId: optId(json, 'officeId'),
+      version: optId(json, 'version'),
     );
   }
 }
@@ -208,7 +216,47 @@ class CustomerRepository {
       '/api/customers/$customerId',
       cancelToken: cancel,
     );
-    return CustomerDetail.fromJson(response.data);
+    final customer = CustomerDetail.fromJson(response.data);
+    if (customer.customerId != customerId) throw ApiError.contract();
+    return customer;
+  }
+
+  Future<int> myMembershipId(SessionInfo session, CancelToken cancel) async {
+    final response = await _client.send('GET', '/api/memberships/me', cancelToken: cancel);
+    return MyMembership.fromJson(response.data, session).membershipId;
+  }
+
+  Future<List<CustomerSummary>> duplicates(
+      String name, String phone, int? excludeId, CancelToken cancel) async {
+    final result = await _client.send('POST', '/api/customers/duplicate-candidates',
+      data: {'name': name, 'phone': phone, 'excludeCustomerId': ?excludeId},
+      requireXsrf: true, cancelToken: cancel);
+    return reqList(asObject(result.data), 'items', CustomerSummary.fromJson);
+  }
+
+  Future<int> register(Json body, String key, int officeId) async {
+    final result = await _client.send('POST', '/api/customers', data: body,
+      idempotencyKey: key, requireXsrf: true);
+    final row = asObject(result.data);
+    if (reqId(row, 'officeId') != officeId || row['processingBasis'] != body['processingBasis']) {
+      throw ApiError.contract();
+    }
+    return reqId(row, 'customerId');
+  }
+
+  Future<int> update(CustomerDetail original, Json changes) async {
+    final id = original.customerId;
+    if (original.version == null || original.officeId == null ||
+        original.status != 'ACTIVE' || original.archived) {
+      throw ApiError.contract();
+    }
+    final result = await _client.send('PATCH', '/api/customers/$id',
+        data: changes, ifMatch: original.version.toString(), requireXsrf: true);
+    final saved = CustomerDetail.fromJson(result.data);
+    if (saved.customerId != id || saved.officeId != original.officeId || saved.version == null) {
+      throw ApiError.contract();
+    }
+    return id;
   }
 }
 

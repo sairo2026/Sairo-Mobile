@@ -8,8 +8,9 @@ import '../../core/widgets/paged_list_body.dart';
 import '../auth/session_scope.dart';
 import 'customer_api.dart';
 import 'customer_detail_screen.dart';
+import 'customer_editor.dart';
 
-/// 고객 목록(읽기 전용). 검색어는 입력이 멈춘 뒤 요청 본문으로만 보내고, 연락처는 화면에 보이기만 한다.
+/// 고객 목록. 검색어는 입력이 멈춘 뒤 요청 본문으로만 보내고, 연락처는 화면에 보이기만 한다.
 class CustomerListScreen extends StatefulWidget {
   const CustomerListScreen({super.key, required this.repository});
 
@@ -47,8 +48,8 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     _list.reload();
   }
 
-  void _open(CustomerSummary customer) {
-    Navigator.of(context).push(
+  Future<void> _open(CustomerSummary customer) async {
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => CustomerDetailScreen(
           customerId: customer.customerId,
@@ -56,6 +57,19 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
         ),
       ),
     );
+    if (mounted) _list.refresh();
+  }
+
+  Future<void> _create() async {
+    final id = await Navigator.of(context).push<int>(
+      MaterialPageRoute<int>(builder: (_) => CustomerEditor(repository: widget.repository)),
+    );
+    if (!mounted || id == null) return;
+    _list.refresh();
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => CustomerDetailScreen(customerId: id, repository: widget.repository),
+    ));
+    if (mounted) _list.refresh();
   }
 
   @override
@@ -65,7 +79,10 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     }
     final searching = _keyword.isNotEmpty;
     return Scaffold(
-      appBar: AppBar(title: const Text('고객')),
+      appBar: AppBar(title: const Text('고객'), actions: [
+        if (canEditCustomer(context))
+          TextButton(onPressed: _create, child: const Text('고객 등록')),
+      ]),
       body: SafeArea(
         child: Column(
           children: [

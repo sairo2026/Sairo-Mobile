@@ -8,8 +8,9 @@ import '../../core/widgets/info_row.dart';
 import '../../core/widgets/status_views.dart';
 import '../auth/session_scope.dart';
 import 'customer_api.dart';
+import 'customer_editor.dart';
 
-/// 고객 상세(읽기 전용). 전화번호는 화면에 보이기만 하고 로그·클립보드·전화 앱으로 넘기지 않는다.
+/// 고객 상세. 전화번호는 화면에 보이기만 하고 로그·클립보드·전화 앱으로 넘기지 않는다.
 class CustomerDetailScreen extends StatefulWidget {
   const CustomerDetailScreen({
     super.key,
@@ -48,7 +49,21 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       return const NoAccessScreen(title: '고객 상세');
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('고객 상세')),
+      appBar: AppBar(title: const Text('고객 상세'), actions: [
+        ListenableBuilder(listenable: _state, builder: (context, _) {
+          final customer = _state.value;
+          if (customer == null || _state.error != null || _state.loading ||
+              !canEditCustomer(context, customer)) {
+            return const SizedBox.shrink();
+          }
+          return TextButton(onPressed: () async {
+            await Navigator.of(context).push<int>(MaterialPageRoute<int>(
+              builder: (_) => CustomerEditor(repository: widget.repository, customer: customer),
+            ));
+            if (mounted) _state.load();
+          }, child: const Text('수정'));
+        }),
+      ]),
       body: SafeArea(
         child: ListenableBuilder(
           listenable: _state,
@@ -56,6 +71,10 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
             final customer = _state.value;
             final error = _state.error;
             if (customer != null && error == null) {
+              final office = SessionScope.maybeOf(context)?.officeId;
+              if (office != null && customer.officeId != null && customer.officeId != office) {
+                return const NoAccessScreen(title: '고객 상세');
+              }
               return RefreshIndicator(
                 onRefresh: _state.load,
                 child: _Body(customer: customer),

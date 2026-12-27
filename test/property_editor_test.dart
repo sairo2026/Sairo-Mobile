@@ -276,7 +276,10 @@ void main() {
     await press(tester, find.text('가동 · 가상로 10'));
     await press(tester, find.text('가동 · 101호'));
     await press(tester, find.textContaining('84.12㎡'));
-    await tester.enterText(find.byType(TextField).last, '202');
+    await tester.enterText(
+      find.byKey(const Key('building-unit-filter')),
+      '202',
+    );
     await tester.pumpAndSettle();
     expect(find.textContaining('84.12㎡'), findsNothing);
     expect(
@@ -285,7 +288,10 @@ void main() {
           .onPressed,
       isNull,
     );
-    await tester.enterText(find.byType(TextField).last, '101');
+    await tester.enterText(
+      find.byKey(const Key('building-unit-filter')),
+      '101',
+    );
     await tester.pumpAndSettle();
     final pending = Completer<ResponseBody>();
     server.overrides['$path/unit-area'] = (_) => pending.future;
@@ -293,7 +299,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('가동 · 101호'));
     await tester.pump();
-    await tester.enterText(find.byType(TextField).last, '202');
+    await tester.enterText(
+      find.byKey(const Key('building-unit-filter')),
+      '202',
+    );
     pending.complete(result());
     await tester.pumpAndSettle();
     expect(find.textContaining('84.12㎡'), findsNothing);

@@ -248,135 +248,142 @@ class _BuildingLookupState extends State<BuildingLookupScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('건물·면적 조회')),
       body: SafeArea(
-        child: ListView(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
-          children: [
-            TextField(
-              controller: _search,
-              maxLength: 100,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              decoration: const InputDecoration(
-                labelText: '주소 또는 건물명 (두 글자 이상)',
-              ),
-              onSubmitted: (_) => _find(0),
-            ),
-            TextButton(
-              onPressed: busy ? null : () => _find(0),
-              child: const Text('건물 다시 검색'),
-            ),
-            if (busy) const LinearProgressIndicator(),
-            if (_hint != null) Semantics(liveRegion: true, child: Text(_hint!)),
-            if (building != null) ...[
-              Text(_label(building)),
-              Text(_units ? '호실 선택' : '건축물대장 동 선택'),
-              if (!_units &&
-                  !_hasLedgerConflict &&
-                  !busy &&
-                  _preview.isNotEmpty)
-                TextButton(
-                  onPressed: () => _chooseLedger(null),
-                  child: const Text('대장 선택 없이 호실 찾기'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _search,
+                maxLength: 100,
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
+                decoration: const InputDecoration(
+                  labelText: '주소 또는 건물명 (두 글자 이상)',
                 ),
-              if (_units)
-                TextField(
-                  controller: _filter,
-                  onChanged: (_) => setState(() {
-                    if (_requestPath == 'unit-area') {
-                      _request?.cancel();
-                      _request = null;
-                      _hint = null;
-                    }
-                    _approved.clear();
-                    _areaMatch = null;
-                    _preview = buildingPreview(building, _ledger, null);
-                  }),
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  enableIMEPersonalizedLearning: false,
-                  decoration: const InputDecoration(labelText: '조회된 동·호수에서 찾기'),
-                ),
-            ],
-            if (!busy && _preview.isNotEmpty) ...[
-              const Text(
-                '공식 자료에서 반영할 값만 선택하세요. 나머지 기존 값이 선택한 매물과 맞는지 확인해 주세요.',
+                onSubmitted: (_) => _find(0),
               ),
-              for (final note in buildingAreaNotes(
-                _ledger,
-                _areaMatch,
-                _preview,
-              ))
-                Text(note),
-              for (final field in _preview.entries)
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: _approved.contains(field.key),
-                  title: Text(
-                    '${buildingFields[field.key]} · ${field.value.display}',
+              TextButton(
+                onPressed: busy ? null : () => _find(0),
+                child: const Text('건물 다시 검색'),
+              ),
+              if (busy) const LinearProgressIndicator(),
+              if (_hint != null)
+                Semantics(liveRegion: true, child: Text(_hint!)),
+              if (building != null) ...[
+                Text(_label(building)),
+                Text(_units ? '호실 선택' : '건축물대장 동 선택'),
+                if (!_units &&
+                    !_hasLedgerConflict &&
+                    !busy &&
+                    _preview.isNotEmpty)
+                  TextButton(
+                    onPressed: () => _chooseLedger(null),
+                    child: const Text('대장 선택 없이 호실 찾기'),
                   ),
-                  subtitle: widget.current[field.key]?.isNotEmpty == true
-                      ? Text('기존 값 ${widget.current[field.key]} 변경')
-                      : null,
-                  onChanged: (checked) => setState(() {
-                    if (checked == true) {
-                      _approved.add(field.key);
-                    } else {
-                      _approved.remove(field.key);
-                    }
-                  }),
+                if (_units)
+                  TextField(
+                    key: const Key('building-unit-filter'),
+                    controller: _filter,
+                    onChanged: (_) => setState(() {
+                      if (_requestPath == 'unit-area') {
+                        _request?.cancel();
+                        _request = null;
+                        _hint = null;
+                      }
+                      _approved.clear();
+                      _areaMatch = null;
+                      _preview = buildingPreview(building, _ledger, null);
+                    }),
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    enableIMEPersonalizedLearning: false,
+                    decoration: const InputDecoration(
+                      labelText: '조회된 동·호수에서 찾기',
+                    ),
+                  ),
+              ],
+              if (!busy && _preview.isNotEmpty) ...[
+                const Text(
+                  '공식 자료에서 반영할 값만 선택하세요. 나머지 기존 값이 선택한 매물과 맞는지 확인해 주세요.',
                 ),
-              FilledButton(
-                onPressed: _approved.isEmpty
-                    ? null
-                    : () => Navigator.of(context).pop(<String, String>{
-                        for (final field in _approved)
-                          field: _preview[field]!.value,
-                      }),
-                child: const Text('선택한 값만 입력'),
-              ),
+                for (final note in buildingAreaNotes(
+                  _ledger,
+                  _areaMatch,
+                  _preview,
+                ))
+                  Text(note),
+                for (final field in _preview.entries)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _approved.contains(field.key),
+                    title: Text(
+                      '${buildingFields[field.key]} · ${field.value.display}',
+                    ),
+                    subtitle: widget.current[field.key]?.isNotEmpty == true
+                        ? Text('기존 값 ${widget.current[field.key]} 변경')
+                        : null,
+                    onChanged: (checked) => setState(() {
+                      if (checked == true) {
+                        _approved.add(field.key);
+                      } else {
+                        _approved.remove(field.key);
+                      }
+                    }),
+                  ),
+                FilledButton(
+                  onPressed: _approved.isEmpty
+                      ? null
+                      : () => Navigator.of(context).pop(<String, String>{
+                          for (final field in _approved)
+                            field: _preview[field]!.value,
+                        }),
+                  child: const Text('선택한 값만 입력'),
+                ),
+              ],
+              if (rows.isNotEmpty)
+                SizedBox(
+                  height: 260,
+                  child: ListView.builder(
+                    itemCount: rows.length,
+                    itemBuilder: (context, index) {
+                      final row = rows[index];
+                      final label = _label(row);
+                      return TextButton(
+                        onPressed: busy
+                            ? null
+                            : () {
+                                if (building == null) {
+                                  _register(row);
+                                } else if (_units) {
+                                  _area(row);
+                                } else {
+                                  _chooseLedger(row);
+                                }
+                              },
+                        child: Text(label.isEmpty ? '표제부 ${index + 1}' : label),
+                      );
+                    },
+                  ),
+                ),
+              if (building == null)
+                Wrap(
+                  children: [
+                    if (_page > 0)
+                      TextButton(
+                        onPressed: busy ? null : () => _find(_page - 1),
+                        child: const Text('이전'),
+                      ),
+                    if (_more && _page < 99999999)
+                      TextButton(
+                        onPressed: busy ? null : () => _find(_page + 1),
+                        child: const Text('다음'),
+                      ),
+                  ],
+                ),
             ],
-            if (rows.isNotEmpty)
-              SizedBox(
-                height: 260,
-                child: ListView.builder(
-                  itemCount: rows.length,
-                  itemBuilder: (context, index) {
-                    final row = rows[index];
-                    final label = _label(row);
-                    return TextButton(
-                      onPressed: busy
-                          ? null
-                          : () {
-                              if (building == null) {
-                                _register(row);
-                              } else if (_units) {
-                                _area(row);
-                              } else {
-                                _chooseLedger(row);
-                              }
-                            },
-                      child: Text(label.isEmpty ? '표제부 ${index + 1}' : label),
-                    );
-                  },
-                ),
-              ),
-            if (building == null)
-              Wrap(
-                children: [
-                  if (_page > 0)
-                    TextButton(
-                      onPressed: busy ? null : () => _find(_page - 1),
-                      child: const Text('이전'),
-                    ),
-                  if (_more && _page < 99999999)
-                    TextButton(
-                      onPressed: busy ? null : () => _find(_page + 1),
-                      child: const Text('다음'),
-                    ),
-                ],
-              ),
-          ],
+          ),
         ),
       ),
     );

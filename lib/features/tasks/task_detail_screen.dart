@@ -18,20 +18,20 @@ class TaskDetailScreen extends StatefulWidget {
     required this.task,
     required this.session,
     required this.repository,
-    required this.onChanged,
+    required this.onWrite,
   });
 
   final TaskItem task;
   final SessionInfo session;
   final TaskRepository repository;
-  final VoidCallback onChanged;
+  final VoidCallback onWrite;
 
   @override
   State<TaskDetailScreen> createState() => _TaskDetailScreenState();
 }
 
 class _TaskDetailScreenState extends State<TaskDetailScreen> {
-  final _cancel = CancelToken();
+  CancelToken? _cancel;
   TaskCompletion? _completion;
   ApiError? _error;
   bool _saving = false;
@@ -56,13 +56,16 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
 
   @override
   void dispose() {
-    _cancel.cancel();
+    _cancel?.cancel();
     super.dispose();
   }
 
   Future<void> _changeCompletion() async {
     final session = SessionScope.maybeOf(context) ?? widget.session;
     if (_saving || _needsReadback || !_canChange(session)) return;
+    final cancel = CancelToken();
+    _cancel = cancel;
+    widget.onWrite();
     setState(() {
       _saving = true;
       _error = null;
@@ -73,16 +76,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         officeId: widget.task.officeId!,
         version: _version!,
         complete: _status == 'TODO',
-        cancel: _cancel,
+        cancel: cancel,
       );
       if (!mounted ||
           !_canView(SessionScope.maybeOf(context) ?? widget.session)) {
         return;
       }
       setState(() => _completion = completion);
-      widget.onChanged();
     } on RequestCancelledException {
-      return;
+      if (mounted) setState(() => _needsReadback = true);
     } on ApiError catch (error) {
       if (!mounted ||
           !_canView(SessionScope.maybeOf(context) ?? widget.session)) {
@@ -95,8 +97,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
             error.isWriteOutcomeUnknown;
         _error = error;
       });
-      if (_needsReadback || _forbidden) widget.onChanged();
     } finally {
+      _cancel = null;
       if (mounted) setState(() => _saving = false);
     }
   }
@@ -108,6 +110,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     final task = widget.task;
     final completion = _completion;
     final statusLabel = taskStatusLabel(_status);
+    final completionAction = _status == 'DONE' ? '완료 취소' : '완료 처리';
     final completedAt =
         completion == null ? task.completedAt : completion.completedAt;
     final error = _error;
@@ -145,10 +148,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               const SizedBox(height: 4),
               Text(task.memo!),
             ],
-            if (error != null) ...[
+            if (error != null || _needsReadback) ...[
               const SizedBox(height: 16),
               ErrorBanner(
-                copy: describeError(error),
+                copy: error == null
+                    ? const ErrorCopy('업무 변경 결과를 확인하지 못했습니다.')
+                    : describeError(error),
                 extra:
                     _needsReadback ? '업무 목록에서 최신 상태를 확인해 주세요.' : null,
               ),
@@ -157,9 +162,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: _saving || _needsReadback ? null : _changeCompletion,
-                child: Text(
-                  _saving ? '저장 중…' : (_status == 'DONE' ? '완료 취소' : '완료 처리'),
-                ),
+                child: Text(_saving ? '저장 중…' : completionAction),
               ),
             ],
           ],

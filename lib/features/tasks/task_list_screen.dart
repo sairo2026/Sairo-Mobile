@@ -7,6 +7,7 @@ import '../../core/paged_list.dart';
 import '../../core/widgets/info_row.dart';
 import '../../core/widgets/paged_list_body.dart';
 import '../auth/session_info.dart';
+import '../auth/session_scope.dart';
 import 'task_api.dart';
 import 'task_detail_screen.dart';
 
@@ -82,19 +83,21 @@ class _TaskListScreenState extends State<TaskListScreen> {
     _list.reload();
   }
 
-  void _open(TaskItem task) {
-    Navigator.of(context).push(
+  Future<void> _open(TaskItem task) async {
+    var needsReadback = false;
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => TaskDetailScreen(
           task: task,
           session: widget.session,
           repository: widget.repository,
-          onChanged: () {
-            if (mounted) _list.reload();
-          },
+          onWrite: () => needsReadback = true,
         ),
       ),
     );
+    if (!mounted || !needsReadback) return;
+    final session = SessionScope.maybeOf(context) ?? widget.session;
+    if (session.continuesAccessOf(widget.session)) await _list.reload();
   }
 
   @override

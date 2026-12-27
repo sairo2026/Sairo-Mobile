@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sairo_mobile/core/api_client.dart';
 import 'package:sairo_mobile/features/auth/session_info.dart';
 import 'package:sairo_mobile/features/auth/session_scope.dart';
 import 'package:sairo_mobile/features/tasks/task_api.dart';
 import 'package:sairo_mobile/features/tasks/task_detail_screen.dart';
+import 'package:sairo_mobile/features/tasks/task_list_screen.dart';
 
 import 'support/fake_server.dart';
 
@@ -34,12 +38,12 @@ TaskItem task({int? version = 8}) => TaskItem(
       version: version,
     );
 
-Future<void> showDetail(
+Future<ApiClient> showDetail(
   WidgetTester tester,
   FakeSairoServer server,
   TaskItem item,
   SessionInfo openingSession,
-  VoidCallback onChanged,
+  VoidCallback onWrite,
 ) async {
   final client = clientFor(server);
   final session = ValueNotifier(openingSession);
@@ -53,11 +57,12 @@ Future<void> showDetail(
           task: item,
           session: openingSession,
           repository: TaskRepository(client),
-          onChanged: onChanged,
+          onWrite: onWrite,
         ),
       ),
     ),
   );
+  return client;
 }
 
 void main() {
@@ -65,7 +70,7 @@ void main() {
   const complete = '완료 처리';
   const reopen = '완료 취소';
 
-  testWidgets('업무 완료와 완료 취소에 서버 버전과 상태만 보내고 상세와 목록을 새로 고친다',
+  testWidgets('업무 완료와 완료 취소에 서버 버전과 상태만 보내고 상세를 바꾼다',
       (tester) async {
     final server = FakeSairoServer();
     var version = 8;
@@ -94,6 +99,66 @@ void main() {
     expect(find.text('미완료'), findsOneWidget);
     expect(changed, 2);
     expect(server.where('PATCH', path), hasLength(2));
+  });
+
+  testWidgets('서버 저장 응답 전에 목록으로 돌아가도 최신 미완료 목록을 확인한다',
+      (tester) async {
+    final response = Completer<void>();
+    var completed = false;
+    final server = FakeSairoServer()
+      ..overrides['GET /api/tasks'] = (request) {
+        expect(request.queryParameters['status'], 'TODO');
+        return jsonBody(200, {
+          'page': 0,
+          'size': 25,
+          'totalElements': completed ? 0 : 1,
+          'items': [
+            if (!completed)
+              {
+                'taskId': 47,
+                'officeId': 3,
+                'version': 8,
+                'title': '합성 업무',
+                'assigneeName': '합성 담당자',
+                'dueDate': '2026-12-30',
+                'status': 'TODO',
+                'sourceType': 'VISIT',
+              },
+          ],
+        });
+      }
+      ..overrides['PATCH $path'] = (_) async {
+        completed = true;
+        await response.future;
+        return jsonBody(200, {
+          'taskId': 47,
+          'officeId': 3,
+          'version': 9,
+          'status': 'DONE',
+          'completedAt': '2026-12-27T12:00:00+09:00',
+        });
+      };
+    final client = clientFor(server);
+    addTearDown(client.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TaskListScreen(session: active, repository: TaskRepository(client)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('합성 업무'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(complete));
+    await tester.pumpAndSettle();
+    expect(find.text('저장 중…'), findsOneWidget);
+    expect(server.where('GET', '/api/tasks'), hasLength(1));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    response.complete();
+    await tester.pumpAndSettle();
+    expect(server.where('GET', '/api/tasks'), hasLength(2));
+    expect(find.text('표시할 업무가 없습니다.'), findsOneWidget);
+    expect(find.text('합성 업무'), findsNothing);
   });
 
   testWidgets('읽기 전용 사무소와 버전 없는 업무는 상태를 바꿀 수 없다', (tester) async {
@@ -138,6 +203,26 @@ void main() {
     await tester.tap(find.text(complete));
     await tester.pumpAndSettle();
     expect(find.text('완료 시각'), findsNothing);
+    expect(find.text('업무 목록에서 최신 상태를 확인해 주세요.'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
+    expect(server.where('PATCH', path), hasLength(1));
+  });
+
+  testWidgets('세션 갱신이 변경 요청을 취소하면 목록을 확인하기 전 재전송하지 않는다',
+      (tester) async {
+    final response = Completer<void>();
+    final server = FakeSairoServer()
+      ..overrides['PATCH $path'] = (_) async {
+        await response.future;
+        return jsonBody(500, errorBody('INTERNAL_ERROR'));
+      };
+    final client = await showDetail(tester, server, task(), active, () {});
+    await tester.tap(find.text(complete));
+    await tester.pumpAndSettle();
+    expect(server.where('PATCH', path), hasLength(1));
+    client.startNewSession();
+    response.complete();
+    await tester.pumpAndSettle();
     expect(find.text('업무 목록에서 최신 상태를 확인해 주세요.'), findsOneWidget);
     expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
     expect(server.where('PATCH', path), hasLength(1));

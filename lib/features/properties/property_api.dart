@@ -6,6 +6,7 @@ import '../../core/api_error.dart';
 import '../../core/format.dart';
 import '../../core/paged_list.dart';
 import '../../core/wire.dart';
+import 'building_data.dart';
 
 String? dealTypeLabel(String dealType) => switch (dealType) {
   'SALE' => '매매',
@@ -191,6 +192,8 @@ class PropertyDetail {
     this.managingMemberName,
     this.exclusiveAreaSqm,
     this.supplyAreaSqm,
+    this.landAreaSqm,
+    this.grossFloorAreaSqm,
     this.moveInDate,
     this.maintenanceFeeAmount,
     this.maintenanceFeeItems,
@@ -216,6 +219,8 @@ class PropertyDetail {
   final String? managingMemberName;
   final num? exclusiveAreaSqm;
   final num? supplyAreaSqm;
+  final num? landAreaSqm;
+  final num? grossFloorAreaSqm;
   final DateTime? moveInDate;
   final int? maintenanceFeeAmount;
   final String? maintenanceFeeItems;
@@ -245,6 +250,8 @@ class PropertyDetail {
       managingMemberName: optString(json, 'managingMemberName'),
       exclusiveAreaSqm: optNonNegativeNum(json, 'exclusiveAreaSqm'),
       supplyAreaSqm: optNonNegativeNum(json, 'supplyAreaSqm'),
+      landAreaSqm: optNonNegativeNum(json, 'landAreaSqm'),
+      grossFloorAreaSqm: optNonNegativeNum(json, 'grossFloorAreaSqm'),
       moveInDate: optDate(json, 'moveInDate'),
       maintenanceFeeAmount: optAmount(json, 'maintenanceFeeAmount'),
       maintenanceFeeItems: optString(json, 'maintenanceFeeItems'),
@@ -271,6 +278,8 @@ Json editableProperty(PropertyDetail? property) => {
   'addressDetail': property?.addressDetail,
   'exclusiveAreaSqm': property?.exclusiveAreaSqm,
   'supplyAreaSqm': property?.supplyAreaSqm,
+  'landAreaSqm': property?.landAreaSqm,
+  'grossFloorAreaSqm': property?.grossFloorAreaSqm,
   'description': property?.description,
   'memo': property?.memo,
 };
@@ -302,6 +311,36 @@ class PropertyRepository {
       cancelToken: cancel,
     );
     return parsePropertySlice(response.data);
+  }
+
+  Future<bool> buildingAvailable(CancelToken token) async {
+    final result = await _client.send(
+      'GET',
+      '/api/public/launch-availability',
+      cancelToken: token,
+    );
+    return asObject(result.data)['buildingLookupAvailable'] == true;
+  }
+
+  Future<BuildingPage> buildingLookup(
+    String path,
+    Json body,
+    CancelToken token,
+  ) async {
+    if (!const {'search', 'register', 'units', 'unit-area'}.contains(path)) {
+      throw ApiError.contract();
+    }
+    final result = await _client.send(
+      'POST',
+      '/api/addresses/buildings/$path',
+      data: body,
+      cancelToken: token,
+      requireXsrf: true,
+    );
+    return parseBuildingPage(
+      result.data,
+      page: path == 'search' ? reqCount(body, 'page') : null,
+    );
   }
 
   Future<List<AddressCandidate>> searchAddresses(

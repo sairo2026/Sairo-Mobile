@@ -9,6 +9,8 @@ import '../../core/write_policy.dart';
 import '../auth/session_info.dart';
 import '../auth/session_scope.dart';
 import '../customers/customer_api.dart';
+import 'building_data.dart';
+import 'building_lookup_screen.dart';
 import 'property_address_suggestions.dart';
 import 'property_api.dart';
 
@@ -55,6 +57,46 @@ class _PropertyEditorState extends State<PropertyEditor> {
   late final ResourceState<List<PropertyCategory>> _categories = ResourceState(
     fetch: widget.repository.categories,
   );
+  late final ResourceState<bool> _building = ResourceState(
+    fetch: widget.repository.buildingAvailable,
+  );
+  bool _looking = false;
+  Future<void> _lookup() async {
+    if (!_allowed || _looking || _busy || _building.value != true) {
+      return;
+    }
+    final current = {
+      for (final field in buildingFields.keys) field: _fields[field]!.text,
+    };
+    setState(() => _looking = true);
+    final patch = await Navigator.of(context).push<Map<String, String>>(
+      MaterialPageRoute<Map<String, String>>(
+        builder: (_) => BuildingLookupScreen(
+          repository: widget.repository,
+          accessKey: widget.session.accessKey,
+          current: current,
+        ),
+      ),
+    );
+    if (!mounted) {
+      return;
+    }
+    if (patch != null &&
+        _allowed &&
+        !_busy &&
+        _pending == null &&
+        !_blocked &&
+        current.entries.every(
+          (entry) => _fields[entry.key]!.text == entry.value,
+        )) {
+      for (final entry in patch.entries) {
+        _fields[entry.key]!.text = entry.value;
+        _changed(entry.key);
+      }
+    }
+    setState(() => _looking = false);
+  }
+
   int? _category;
   bool _busy = false;
   bool _denied = false;
@@ -80,12 +122,14 @@ class _PropertyEditorState extends State<PropertyEditor> {
   void initState() {
     super.initState();
     if (_creating) _categories.load();
+    _building.load();
   }
 
   @override
   void dispose() {
     _checking?.cancel();
     _categories.dispose();
+    _building.dispose();
     for (final field in _fields.values) {
       field.dispose();
     }
@@ -94,7 +138,12 @@ class _PropertyEditorState extends State<PropertyEditor> {
 
   String _value(String key) => _fields[key]!.text.trim();
 
-  static const _areas = {'exclusiveAreaSqm', 'supplyAreaSqm'};
+  static const _areas = {
+    'exclusiveAreaSqm',
+    'supplyAreaSqm',
+    'landAreaSqm',
+    'grossFloorAreaSqm',
+  };
 
   Json _changes() {
     final body = <String, dynamic>{};
@@ -395,16 +444,29 @@ class _PropertyEditorState extends State<PropertyEditor> {
                         ] else
                           Text('매물 종류 · ${widget.property!.categoryName}'),
                         _field('name', '매물명', 100),
+                        ListenableBuilder(
+                          listenable: _building,
+                          builder: (context, _) => _building.value == true
+                              ? OutlinedButton(
+                                  onPressed: _looking || locked
+                                      ? null
+                                      : _lookup,
+                                  child: const Text('건물·면적 조회'),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
                         _field('address', '주소', 300),
                         PropertyAddressSuggestions(
                           controller: _fields['address']!,
                           repository: widget.repository,
-                          locked: locked,
+                          locked: locked || _looking,
                           onSelected: () => _changed('address'),
                         ),
                         _field('addressDetail', '상세 주소 (동·호수)', 100),
                         _field('exclusiveAreaSqm', '전용면적 (㎡)', 13),
                         _field('supplyAreaSqm', '공급면적 (㎡)', 13),
+                        _field('landAreaSqm', '대지면적 (㎡)', 13),
+                        _field('grossFloorAreaSqm', '연면적 (㎡)', 13),
                         _field('description', '매물 설명', 10000, lines: 3),
                         _field('memo', '내부 메모', 10000, lines: 3),
                         if (_matches != null) ...[

@@ -63,8 +63,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
         _needsReadback ||
         session == null ||
         !session.canViewBusinessData ||
-        session.isReadOnlyOffice)
+        session.isReadOnlyOffice) {
       return;
+    }
     setState(() {
       _saving = true;
       _notice = null;

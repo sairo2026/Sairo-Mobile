@@ -8,27 +8,27 @@ import '../../core/paged_list.dart';
 import '../../core/wire.dart';
 
 String? dealTypeLabel(String dealType) => switch (dealType) {
-      'SALE' => '매매',
-      'JEONSE' => '전세',
-      'MONTHLY' => '월세',
-      _ => null,
-    };
+  'SALE' => '매매',
+  'JEONSE' => '전세',
+  'MONTHLY' => '월세',
+  _ => null,
+};
 
 String? offerStatusLabel(String status) => switch (status) {
-      'AVAILABLE' => '거래 가능',
-      'NEGOTIATING' => '협의 중',
-      'COMPLETED' => '완료',
-      'WITHDRAWN' => '철회',
-      _ => null,
-    };
+  'AVAILABLE' => '거래 가능',
+  'NEGOTIATING' => '협의 중',
+  'COMPLETED' => '완료',
+  'WITHDRAWN' => '철회',
+  _ => null,
+};
 
 String? occupancyLabel(String status) => switch (status) {
-      'VACANT' => '공실',
-      'OWNER_OCCUPIED' => '소유자 거주',
-      'TENANT_OCCUPIED' => '임차인 거주',
-      'UNKNOWN' => '미확인',
-      _ => null,
-    };
+  'VACANT' => '공실',
+  'OWNER_OCCUPIED' => '소유자 거주',
+  'TENANT_OCCUPIED' => '임차인 거주',
+  'UNKNOWN' => '미확인',
+  _ => null,
+};
 
 /// 거래 제안 한 건. 금액은 원 단위이고 거래 유형에 필요한 값만 쓴다.
 class PropertyOffer {
@@ -48,12 +48,12 @@ class PropertyOffer {
 
   /// 알 수 없는 거래 유형이면 금액을 읽을 수 없어 null이다.
   String? get priceText => switch (dealType) {
-        'SALE' => formatWon(salePrice),
-        'JEONSE' => formatWon(depositAmount),
-        'MONTHLY' =>
-          '${formatWon(depositAmount)} / ${formatWon(monthlyRentAmount)}',
-        _ => null,
-      };
+    'SALE' => formatWon(salePrice),
+    'JEONSE' => formatWon(depositAmount),
+    'MONTHLY' =>
+      '${formatWon(depositAmount)} / ${formatWon(monthlyRentAmount)}',
+    _ => null,
+  };
 
   /// 예: `월세 1,000만원 / 50만원 · 거래 가능`. 거래 유형을 모르면 null이라 표시하지 않는다.
   String? get summaryText {
@@ -155,10 +155,10 @@ class PropertyParty {
   final DateTime? endDate;
 
   String? get roleLabel => switch (role) {
-        'OWNER' => '소유자',
-        'OCCUPANT' => '점유자',
-        _ => null,
-      };
+    'OWNER' => '소유자',
+    'OCCUPANT' => '점유자',
+    _ => null,
+  };
 
   factory PropertyParty.fromJson(Object? raw) {
     final json = asObject(raw);
@@ -183,6 +183,9 @@ class PropertyDetail {
     required this.moveInNegotiable,
     required this.offers,
     required this.parties,
+    this.officeId,
+    this.version,
+    this.managingMembershipId,
     this.address,
     this.addressDetail,
     this.managingMemberName,
@@ -205,6 +208,9 @@ class PropertyDetail {
   final bool moveInNegotiable;
   final List<PropertyOffer> offers;
   final List<PropertyParty> parties;
+  final int? officeId;
+  final int? version;
+  final int? managingMembershipId;
   final String? address;
   final String? addressDetail;
   final String? managingMemberName;
@@ -223,6 +229,9 @@ class PropertyDetail {
   factory PropertyDetail.fromJson(Object? raw) {
     final json = asObject(raw);
     return PropertyDetail(
+      officeId: optId(json, "officeId"),
+      version: optId(json, "version"),
+      managingMembershipId: optId(json, "managingMembershipId"),
       propertyId: reqId(json, 'propertyId'),
       name: reqText(json, 'name'),
       categoryName: reqString(json, 'categoryName').trim(),
@@ -246,6 +255,25 @@ class PropertyDetail {
     );
   }
 }
+
+typedef PropertyCategory = ({int id, String name, bool active});
+
+/// 주소 중복 사유는 조회 응답에 포함되지 않는다. 사용자 입력값을 지우는 변경도 키의 존재를 확인한다.
+bool matchesPropertyChanges(Json saved, Json patch) => patch.entries.every(
+  (entry) =>
+      entry.key == 'duplicateOverrideReason' ||
+      (saved.containsKey(entry.key) && saved[entry.key] == entry.value),
+);
+
+Json editableProperty(PropertyDetail? property) => {
+  'name': property?.name,
+  'address': property?.address,
+  'addressDetail': property?.addressDetail,
+  'exclusiveAreaSqm': property?.exclusiveAreaSqm,
+  'supplyAreaSqm': property?.supplyAreaSqm,
+  'description': property?.description,
+  'memo': property?.memo,
+};
 
 class PropertyRepository {
   const PropertyRepository(this._client);
@@ -273,6 +301,116 @@ class PropertyRepository {
     );
     return parsePropertySlice(response.data);
   }
+
+  Future<List<PropertyCategory>> categories(CancelToken token) async {
+    final response = await _client.send(
+      'GET',
+      '/api/property-categories',
+      cancelToken: token,
+    );
+    final categories = reqList(asObject(response.data), 'items', (raw) {
+      final item = asObject(raw);
+      return (
+        id: reqId(item, 'categoryId'),
+        name: reqText(item, 'name'),
+        active: reqBool(item, 'active'),
+      );
+    });
+    if (categories.map((c) => c.id).toSet().length != categories.length) {
+      throw ApiError.contract();
+    }
+    return categories.where((c) => c.active).toList();
+  }
+
+  Future<List<String>> duplicates(
+    String address,
+    String detail,
+    int? exclude,
+    CancelToken token,
+  ) async {
+    final response = await _client.send(
+      'POST',
+      '/api/properties/duplicate-check',
+      data: {
+        'address': address,
+        if (detail.isNotEmpty) 'addressDetail': detail,
+        'excludePropertyId': ?exclude,
+      },
+      cancelToken: token,
+      requireXsrf: true,
+    );
+    return reqList(asObject(response.data), 'matches', (raw) {
+      final item = asObject(raw);
+      if (reqId(item, 'propertyId') == exclude) throw ApiError.contract();
+      return [
+        reqText(item, 'categoryName'),
+        optString(item, 'address'),
+        optString(item, 'addressDetail'),
+      ].whereType<String>().join(' · ');
+    });
+  }
+
+  Future<int> registerDraft(Json body, String key, int officeId) async {
+    final response = await _client.send(
+      'POST',
+      '/api/properties',
+      data: body,
+      idempotencyKey: key,
+      requireXsrf: true,
+    );
+    final row = asObject(response.data);
+    if (reqId(row, 'officeId') != officeId ||
+        reqString(row, 'registrationStage') != 'DRAFT') {
+      throw ApiError.contract();
+    }
+    reqId(row, 'version');
+    return reqId(row, 'propertyId');
+  }
+
+  Future<int> update(PropertyDetail original, Json patch) async {
+    if (original.archived ||
+        original.version == null ||
+        original.officeId == null ||
+        !(original.isDraft || original.registrationStage == 'ACTIVE')) {
+      throw ApiError.contract();
+    }
+    final response = await _client.send(
+      'PATCH',
+      '/api/properties/${original.propertyId}',
+      data: patch,
+      ifMatch: original.version.toString(),
+      requireXsrf: true,
+    );
+    // PATCH 응답에는 ownerOccupants 등 GET 전용 필드가 없으므로 변경한 값만 검증한다.
+    final row = asObject(response.data);
+    if (!_matchesSaved(row, original, patch)) {
+      throw ApiError.contract();
+    }
+    return original.propertyId;
+  }
+
+  Future<bool> confirmPatch(
+    PropertyDetail original,
+    Json patch,
+    CancelToken token,
+  ) async {
+    final response = await _client.send(
+      'GET',
+      '/api/properties/${original.propertyId}',
+      cancelToken: token,
+    );
+    final row = asObject(response.data);
+    return _matchesSaved(row, original, patch);
+  }
+
+  bool _matchesSaved(Json row, PropertyDetail original, Json patch) =>
+      reqId(row, 'propertyId') == original.propertyId &&
+      reqId(row, 'officeId') == original.officeId &&
+      reqId(row, 'version') == original.version! + 1 &&
+      reqString(row, 'registrationStage') ==
+          (patch['registrationStage'] ?? original.registrationStage) &&
+      row['deletedAt'] == null &&
+      matchesPropertyChanges(row, patch);
 
   Future<PropertyDetail> detail(int propertyId, CancelToken cancel) async {
     final response = await _client.send(

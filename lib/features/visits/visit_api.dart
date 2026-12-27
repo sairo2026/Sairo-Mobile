@@ -115,14 +115,16 @@ class VisitSchedule {
   final DateTime? end;
   final String state;
   final String result;
-  String get resultLabel => switch (result) {
+  String get resultLabel => visitResultLabel(result);
+}
+
+String visitResultLabel(String result) => switch (result) {
     'SCHEDULED' => '방문 예정',
     'COMPLETED' => '방문 완료',
     'NO_SHOW' => '방문 불참',
     'CANCELLED' => '취소된 일정',
     _ => '결과 확인 필요',
   };
-}
 
 class VisitDetails {
   VisitDetails(Json row, int officeId, int id)

@@ -131,7 +131,11 @@ void main() {
       await openApp(tester);
       // 서버는 이 계정의 /api/me를 403 RECONSENT_REQUIRED로 막는다. 그래도 세션 조회 실패 화면이 아니라
       // 약관 재동의 안내가 있는 홈으로 들어온다.
-      expect(server.where('GET', '/api/me').single.path, '/api/me');
+      final login = server.where('POST', '/api/auth/login').single;
+      final me = server.where('GET', '/api/me').toList();
+      expect(me, hasLength(2));
+      expect(server.requests.indexOf(me.first), lessThan(server.requests.indexOf(login)));
+      expect(server.requests.indexOf(me.last), greaterThan(server.requests.indexOf(login)));
       expect(find.byKey(const Key('login-submit')), findsNothing);
       expect(find.text('다시 시도'), findsNothing);
       expect(find.text('약관 재동의가 필요합니다'), findsOneWidget);

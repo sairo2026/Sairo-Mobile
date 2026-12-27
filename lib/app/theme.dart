@@ -9,6 +9,8 @@ class SairoColors {
   static const Color ink2 = Color(0xFF3D4959);
   static const Color surface = Color(0xFFF8F9FE);
   static const Color line = Color(0xFFE5E7EB);
+  static const Color error = Color(0xFFC81E1E);
+  static const Color errorBg = Color(0xFFFEF2F2);
 }
 
 ThemeData buildSairoTheme() {

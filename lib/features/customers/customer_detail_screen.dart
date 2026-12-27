@@ -9,8 +9,9 @@ import '../../core/widgets/status_views.dart';
 import '../auth/session_scope.dart';
 import 'customer_api.dart';
 import 'customer_editor.dart';
+import 'customer_phone.dart';
 
-/// 고객 상세. 전화번호는 화면에 보이기만 하고 로그·클립보드·전화 앱으로 넘기지 않는다.
+/// 연락처는 사용자가 직접 선택했을 때만 기기의 전화 앱으로 전달한다.
 class CustomerDetailScreen extends StatefulWidget {
   const CustomerDetailScreen({
     super.key,
@@ -103,6 +104,10 @@ class _Body extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final session = SessionScope.maybeOf(context);
+    final canDial = session != null && session.canViewPropertiesAndCustomers &&
+        session.officeId != null && customer.officeId == session.officeId &&
+        customer.status == 'ACTIVE' && !customer.archived;
     final roles = [
       for (final role in customer.roles)
         if (customerRoleLabel(role) != null) customerRoleLabel(role)!,
@@ -136,6 +141,11 @@ class _Body extends StatelessWidget {
         InfoRow(label: '연락처', value: customer.phone ?? '등록된 연락처가 없습니다'),
         if (customer.secondaryPhone != null)
           InfoRow(label: '보조 연락처', value: customer.secondaryPhone!),
+        if (canDial)
+          Wrap(spacing: 8, children: [
+            CustomerPhoneButton(phone: customer.phone, label: '전화 걸기'),
+            CustomerPhoneButton(phone: customer.secondaryPhone, label: '보조 연락처로 전화'),
+          ]),
         if (customer.email != null)
           InfoRow(label: '이메일', value: customer.email!),
         if (roles.isNotEmpty) InfoRow(label: '구분', value: roles.join(', ')),

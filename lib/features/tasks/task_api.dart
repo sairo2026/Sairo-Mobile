@@ -21,6 +21,8 @@ class TaskItem {
     this.relatedPropertyName,
     this.memo,
     this.completedAt,
+    this.officeId,
+    this.version,
   });
 
   final int taskId;
@@ -34,6 +36,8 @@ class TaskItem {
   final String? relatedPropertyName;
   final String? memo;
   final DateTime? completedAt;
+  final int? officeId;
+  final int? version;
 
   /// `TODO`·`DONE`·`CANCELLED`. 이 앱이 모르는 값이면 [statusLabel]이 null이다.
   final String status;
@@ -41,12 +45,7 @@ class TaskItem {
   /// `MANUAL`·`VISIT`·`CONTRACT_BALANCE`·`CONTRACT_MATURITY`.
   final String sourceType;
 
-  String? get statusLabel => switch (status) {
-        'TODO' => '미완료',
-        'DONE' => '완료',
-        'CANCELLED' => '취소',
-        _ => null,
-      };
+  String? get statusLabel => taskStatusLabel(status);
 
   String? get sourceLabel => switch (sourceType) {
         'MANUAL' => '직접 만든 업무',
@@ -70,9 +69,20 @@ class TaskItem {
       completedAt: optInstant(json, 'completedAt'),
       status: reqString(json, 'status'),
       sourceType: reqString(json, 'sourceType'),
+      officeId: optId(json, 'officeId'),
+      version: optId(json, 'version'),
     );
   }
 }
+
+String? taskStatusLabel(String status) => switch (status) {
+      'TODO' => '미완료',
+      'DONE' => '완료',
+      'CANCELLED' => '취소',
+      _ => null,
+    };
+
+typedef TaskCompletion = ({String status, int version, DateTime? completedAt});
 
 /// 업무 목록의 상태 거름. [wire]가 null이면 상태 조건을 보내지 않는다(서버 기본은 모든 상태).
 enum TaskStatusFilter {
@@ -117,6 +127,36 @@ class TaskRepository {
   final ApiClient _client;
 
   static const pageSize = 25;
+
+  /// 상태만 바꾼다. 버전 충돌이나 응답 불일치 시 같은 요청을 다시 보내지 않는다.
+  Future<TaskCompletion> setCompletion({
+    required int taskId,
+    required int officeId,
+    required int version,
+    required bool complete,
+    required CancelToken cancel,
+  }) async {
+    final status = complete ? 'DONE' : 'TODO';
+    final response = await _client.send(
+      'PATCH',
+      '/api/tasks/$taskId',
+      data: {'status': status},
+      ifMatch: '$version',
+      requireXsrf: true,
+      cancelToken: cancel,
+    );
+    final json = asObject(response.data);
+    final newVersion = reqId(json, 'version');
+    final completedAt = optInstant(json, 'completedAt');
+    if (reqId(json, 'taskId') != taskId ||
+        reqId(json, 'officeId') != officeId ||
+        reqString(json, 'status') != status ||
+        newVersion != version + 1 ||
+        (completedAt != null) != complete) {
+      throw ApiError.contract();
+    }
+    return (status: status, version: newVersion, completedAt: completedAt);
+  }
 
   /// [page]는 0부터. 응답의 쪽 번호·크기가 요청과 다르면 계약 오류다.
   Future<PageResult<TaskItem>> list({

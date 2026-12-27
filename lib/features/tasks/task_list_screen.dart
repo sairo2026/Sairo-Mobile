@@ -10,7 +10,7 @@ import '../auth/session_info.dart';
 import 'task_api.dart';
 import 'task_detail_screen.dart';
 
-/// 업무 목록(읽기 전용). 중개보조원은 서버가 본인 업무만 주므로 담당자 조건을 보내지 않고,
+/// 업무 목록. 중개보조원은 서버가 본인 업무만 주므로 담당자 조건을 보내지 않고,
 /// 대표·소속공인중개사는 전체 업무 또는 내 업무로 거를 수 있다.
 class TaskListScreen extends StatefulWidget {
   const TaskListScreen({
@@ -84,7 +84,16 @@ class _TaskListScreenState extends State<TaskListScreen> {
 
   void _open(TaskItem task) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => TaskDetailScreen(task: task)),
+      MaterialPageRoute<void>(
+        builder: (_) => TaskDetailScreen(
+          task: task,
+          session: widget.session,
+          repository: widget.repository,
+          onChanged: () {
+            if (mounted) _list.reload();
+          },
+        ),
+      ),
     );
   }
 

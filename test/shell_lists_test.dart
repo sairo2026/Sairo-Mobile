@@ -1176,7 +1176,7 @@ void main() {
       expect(server.where('GET', '/api/customers/8'), isEmpty);
       expect(find.text('고객 상세'), findsOneWidget);
       expect(find.text('전화 걸기'), findsOneWidget);
-      await tester.pageBack();
+      Navigator.of(tester.element(find.text('고객 상세'))).pop();
       await settle(tester);
       expect(server.where('GET', '/api/properties/2'), hasLength(2));
       expect(find.text('매물 상세'), findsOneWidget);

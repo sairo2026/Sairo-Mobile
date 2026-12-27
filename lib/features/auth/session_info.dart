@@ -25,18 +25,50 @@ enum AccessCondition {
   }
 }
 
-final _hasOffset = RegExp(r'T.*(?:[zZ]|[+-]\d{2}(?::?\d{2})?)$');
+final _instantPattern = RegExp(
+  r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?'
+  r'(?:[zZ]|[+-](\d{2})(?::?(\d{2}))?)$',
+);
 
-/// 시각 필드를 읽는다. 키가 없거나 null이면 null(그 값이 없다는 뜻)이고,
-/// 값이 있는데 시각 문자열이 아니거나 해석할 수 없거나 시간대 표기가 없으면 계약 오류다.
+bool _isLeapYear(int year) =>
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+
+int _daysInMonth(int year, int month) => switch (month) {
+      2 => _isLeapYear(year) ? 29 : 28,
+      4 || 6 || 9 || 11 => 30,
+      _ => 31,
+    };
+
+/// 시각 필드를 읽는다. 키가 없거나 null이면 null(그 값이 없다는 뜻)이다.
+/// 값이 있는데 문자열이 아니거나, 시간대 표기가 없거나, 존재하지 않는 날짜·시각(2월 30일, 13월,
+/// 24시, 60초 등)이면 계약 오류다. `DateTime.parse`는 2월 30일을 3월 2일로 보정하므로
+/// 먼저 각 구성 요소를 직접 범위 검사한 뒤에만 해석한다.
 DateTime? _parseInstant(Object? raw) {
   if (raw == null) {
     return null;
   }
-  if (raw is! String || !_hasOffset.hasMatch(raw)) {
+  final match = raw is String ? _instantPattern.firstMatch(raw) : null;
+  if (match == null) {
     throw ApiError.contract();
   }
-  final parsed = DateTime.tryParse(raw);
+  int part(int group) => int.parse(match.group(group)!);
+  final year = part(1);
+  final month = part(2);
+  final day = part(3);
+  final offsetHour = match.group(7) == null ? 0 : part(7);
+  final offsetMinute = match.group(8) == null ? 0 : part(8);
+  if (month < 1 ||
+      month > 12 ||
+      day < 1 ||
+      day > _daysInMonth(year, month) ||
+      part(4) > 23 ||
+      part(5) > 59 ||
+      part(6) > 59 ||
+      offsetHour > 23 ||
+      offsetMinute > 59) {
+    throw ApiError.contract();
+  }
+  final parsed = DateTime.tryParse(raw as String);
   if (parsed == null) {
     throw ApiError.contract();
   }

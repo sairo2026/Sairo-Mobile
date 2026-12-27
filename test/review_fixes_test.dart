@@ -517,6 +517,22 @@ void main() {
         '해석 불가 문자열': 'not-a-date',
         '날짜만': '2027-01-26',
         '시간대 없는 시각': '2027-01-26T09:30:00',
+        '2월 30일': '2027-02-30T00:30:00+09:00',
+        '2월 29일(평년)': '2027-02-29T00:30:00+09:00',
+        '2월 29일(100의 배수 평년)': '2100-02-29T00:30:00Z',
+        '4월 31일': '2027-04-31T00:30:00+09:00',
+        '13월': '2027-13-01T00:30:00+09:00',
+        '0월': '2027-00-10T00:30:00+09:00',
+        '0일': '2027-01-00T00:30:00+09:00',
+        '32일': '2027-01-32T00:30:00+09:00',
+        '24시': '2027-01-26T24:00:00+09:00',
+        '25시': '2027-01-26T25:00:00+09:00',
+        '60분': '2027-01-26T00:60:00+09:00',
+        '60초(윤초)': '2027-01-26T00:30:60+09:00',
+        '오프셋 시 범위 밖': '2027-01-26T00:30:00+24:00',
+        '오프셋 분 범위 밖': '2027-01-26T00:30:00+09:60',
+        '소수 초 뒤 무효 날짜': '2027-02-30T00:30:00.123+09:00',
+        '자릿수 부족': '2027-1-26T00:30:00+09:00',
       };
       for (final entry in bad.entries) {
         expect(
@@ -528,6 +544,32 @@ void main() {
           reason: entry.key,
         );
       }
+    });
+
+    test('존재하는 날짜·시각은(윤년 2월 29일 포함) 그대로 통과하고 보정되지 않는다', () {
+      const me = {'userId': 1, 'displayName': '김하나'};
+      final good = <String, DateTime>{
+        '2028-02-29T00:30:00+09:00': DateTime.utc(2028, 2, 28, 15, 30),
+        '2000-02-29T00:30:00Z': DateTime.utc(2000, 2, 29, 0, 30),
+        '2027-02-28T23:59:59+09:00': DateTime.utc(2027, 2, 28, 14, 59, 59),
+        '2027-12-31T23:59:59Z': DateTime.utc(2027, 12, 31, 23, 59, 59),
+        '2027-04-30T00:30:00.123456+09:00': DateTime.utc(2027, 4, 29, 15, 30, 0, 123, 456),
+        '2027-01-26T09:30:00+0900': DateTime.utc(2027, 1, 26, 0, 30),
+        '2027-01-26T09:30:00+09': DateTime.utc(2027, 1, 26, 0, 30),
+        '2027-01-25T15:30:00z': DateTime.utc(2027, 1, 25, 15, 30),
+      };
+      for (final entry in good.entries) {
+        final info = SessionInfo.fromResponses({
+          'accessCondition': 'PAYMENT_OVERDUE',
+          'returnPeriodEndsAt': entry.key,
+        }, me);
+        expect(info.returnPeriodEndsAt, entry.value, reason: entry.key);
+      }
+      final leap = SessionInfo.fromResponses({
+        'accessCondition': 'PAYMENT_OVERDUE',
+        'returnPeriodEndsAt': '2028-02-29T00:30:00+09:00',
+      }, me);
+      expect(formatKstDateTime(leap.returnPeriodEndsAt!), '2028년 2월 29일 00:30');
     });
 
     test('returnPeriodEndsAt 키가 없거나 null일 때만 반환 기간이 아니다', () {

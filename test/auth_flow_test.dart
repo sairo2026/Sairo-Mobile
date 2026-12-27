@@ -11,6 +11,7 @@ import 'package:sairo_mobile/core/error_messages.dart';
 import 'package:sairo_mobile/features/auth/login_screen.dart';
 
 import 'support/fake_server.dart';
+import 'support/shell_helpers.dart';
 
 Future<void> settle(WidgetTester tester) async {
   for (var i = 0; i < 20; i++) {
@@ -109,7 +110,7 @@ void main() {
   testWidgets('로그아웃은 로그인 뒤 새 XSRF 값을 쓰고 이 기기의 쿠키를 지운다', (tester) async {
     await pumpApp(tester, client);
     await submit(tester);
-    await tester.tap(find.byKey(const Key('logout')));
+    await tapLogout(tester);
     await settle(tester);
 
     final logout = server.where('POST', '/api/auth/logout').single;
@@ -130,7 +131,7 @@ void main() {
           requestOptions: o,
           type: DioExceptionType.connectionError,
         );
-    await tester.tap(find.byKey(const Key('logout')));
+    await tapLogout(tester);
     await settle(tester);
 
     expect(find.text(loggedOutLocallyOnlyCopy), findsOneWidget);

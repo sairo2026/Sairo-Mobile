@@ -1,24 +1,194 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/api_client.dart';
 import '../auth/auth_controller.dart';
 import '../auth/session_info.dart';
+import '../customers/customer_api.dart';
+import '../customers/customer_list_screen.dart';
+import '../home/home_summary.dart';
+import '../properties/property_api.dart';
+import '../properties/property_list_screen.dart';
+import '../tasks/task_api.dart';
+import '../tasks/task_list_screen.dart';
 import 'home_screen.dart';
+import 'more_screen.dart';
 
-/// 로그인한 사람의 화면 틀. 연결된 탭은 홈뿐이라 하단 탭은 두지 않는다(다른 기능을 연결할 때 함께 추가한다).
-class AppShell extends StatelessWidget {
-  const AppShell({super.key, required this.session, required this.controller});
+enum ShellTab {
+  home('홈', Icons.home_outlined, Icons.home),
+  properties('매물', Icons.apartment_outlined, Icons.apartment),
+  customers('고객', Icons.people_outline, Icons.people),
+  more('더보기', Icons.more_horiz, Icons.more_horiz);
+
+  const ShellTab(this.label, this.icon, this.selectedIcon);
+
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
+}
+
+/// 계정이 열 수 있는 하단 탭. 서버 권한과 같이 매물·고객은 대표와 소속공인중개사만 보고(웹의 메뉴와 같다),
+/// 업무 데이터를 읽을 수 없는 접근 상태에서는 홈과 더보기만 둔다.
+/// 연결된 화면이 없는 방문 조율 같은 항목은 탭에 두지 않는다.
+List<ShellTab> shellTabsFor(SessionInfo session) => [
+      ShellTab.home,
+      if (session.canViewPropertiesAndCustomers) ...[
+        ShellTab.properties,
+        ShellTab.customers,
+      ],
+      ShellTab.more,
+    ];
+
+/// 로그인한 사람의 화면 틀. 하단 탭 화면들은 처음 열 때 만들고(열기 전에는 요청을 보내지 않는다)
+/// 이후에는 상태를 유지한다. 상세 화면은 이 안의 자체 내비게이터에 쌓여서, 세션이 만료돼 로그인 화면이
+/// 뜰 때 그 아래에 그대로 남는다.
+class AppShell extends StatefulWidget {
+  const AppShell({
+    super.key,
+    required this.session,
+    required this.controller,
+    required this.client,
+  });
 
   final SessionInfo session;
   final AuthController controller;
+  final ApiClient client;
+
+  @override
+  State<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends State<AppShell> {
+  final _navigatorKey = GlobalKey<NavigatorState>();
+  late final ValueNotifier<SessionInfo> _session =
+      ValueNotifier(widget.session);
+
+  @override
+  void didUpdateWidget(AppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.session, widget.session)) {
+      _session.value = widget.session;
+    }
+  }
+
+  @override
+  void dispose() {
+    _session.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) => HomeScreen(
-        session: session,
-        signingOut: controller.busy,
-        onSignOut: controller.signOut,
+    return NavigatorPopHandler(
+      onPopWithResult: (_) => _navigatorKey.currentState?.maybePop(),
+      child: Navigator(
+        key: _navigatorKey,
+        onGenerateRoute: (settings) => MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => ValueListenableBuilder<SessionInfo>(
+            valueListenable: _session,
+            builder: (context, session, _) => _TabsScaffold(
+              session: session,
+              controller: widget.controller,
+              client: widget.client,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TabsScaffold extends StatefulWidget {
+  const _TabsScaffold({
+    required this.session,
+    required this.controller,
+    required this.client,
+  });
+
+  final SessionInfo session;
+  final AuthController controller;
+  final ApiClient client;
+
+  @override
+  State<_TabsScaffold> createState() => _TabsScaffoldState();
+}
+
+class _TabsScaffoldState extends State<_TabsScaffold> {
+  late final _home = HomeRepository(widget.client);
+  late final _tasks = TaskRepository(widget.client);
+  late final _customers = CustomerRepository(widget.client);
+  late final _properties = PropertyRepository(widget.client);
+
+  ShellTab _selected = ShellTab.home;
+  final _visited = <ShellTab>{ShellTab.home};
+
+  void _select(ShellTab tab) {
+    setState(() {
+      _selected = tab;
+      _visited.add(tab);
+    });
+  }
+
+  void _openTasks() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TaskListScreen(
+          session: widget.session,
+          repository: _tasks,
+        ),
+      ),
+    );
+  }
+
+  Widget _page(ShellTab tab) => switch (tab) {
+        ShellTab.home => HomeScreen(
+            session: widget.session,
+            repository: _home,
+            onOpenTasks: _openTasks,
+          ),
+        ShellTab.properties => PropertyListScreen(repository: _properties),
+        ShellTab.customers => CustomerListScreen(repository: _customers),
+        ShellTab.more => ListenableBuilder(
+            listenable: widget.controller,
+            builder: (context, _) => MoreScreen(
+              session: widget.session,
+              signingOut: widget.controller.busy,
+              onSignOut: widget.controller.signOut,
+            ),
+          ),
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final tabs = shellTabsFor(widget.session);
+    final current = tabs.contains(_selected) ? _selected : ShellTab.home;
+    return Scaffold(
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          for (final tab in tabs)
+            if (_visited.contains(tab) || tab == current)
+              Offstage(
+                key: ValueKey(tab),
+                offstage: tab != current,
+                child: TickerMode(
+                  enabled: tab == current,
+                  child: _page(tab),
+                ),
+              ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: tabs.indexOf(current),
+        onDestinationSelected: (index) => _select(tabs[index]),
+        destinations: [
+          for (final tab in tabs)
+            NavigationDestination(
+              icon: Icon(tab.icon),
+              selectedIcon: Icon(tab.selectedIcon),
+              label: tab.label,
+            ),
+        ],
       ),
     );
   }

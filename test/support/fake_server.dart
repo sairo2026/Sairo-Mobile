@@ -51,6 +51,13 @@ class FakeSairoServer implements HttpClientAdapter {
     'roleGroup': 'OWNER',
   };
 
+  /// `GET /api/home`의 기본 응답(오늘 일정·업무가 없는 사무소).
+  Map<String, Object?> home = {
+    'todayScheduledVisits': <Object?>[],
+    'todayScheduledVisitCount': 0,
+    'openTasks': <Object?>[],
+  };
+
   /// 경로별로 응답을 강제한다(`METHOD path`).
   final overrides = <String, FutureOr<ResponseBody> Function(RequestOptions)>{};
   final requests = <RequestOptions>[];
@@ -129,6 +136,10 @@ class FakeSairoServer implements HttpClientAdapter {
         }
         signedIn = false;
         return ResponseBody.fromString('', 204);
+      case 'GET /api/home':
+        return hasSession
+            ? jsonBody(200, home)
+            : jsonBody(401, errorBody('UNAUTHENTICATED'), cookies: cookies);
       case 'GET /api/terms':
         return jsonBody(200, <Object?>[], cookies: cookies);
       default:

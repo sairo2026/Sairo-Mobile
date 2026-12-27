@@ -1,0 +1,163 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/theme.dart';
+import '../../core/format.dart';
+import '../../core/paged_list.dart';
+import '../../core/widgets/debounced_search_field.dart';
+import '../../core/widgets/info_row.dart';
+import '../../core/widgets/paged_list_body.dart';
+import 'property_api.dart';
+import 'property_detail_screen.dart';
+
+/// 매물 목록(읽기 전용). 검색어는 입력이 멈춘 뒤 요청 본문으로만 보낸다.
+class PropertyListScreen extends StatefulWidget {
+  const PropertyListScreen({super.key, required this.repository});
+
+  final PropertyRepository repository;
+
+  @override
+  State<PropertyListScreen> createState() => _PropertyListScreenState();
+}
+
+class _PropertyListScreenState extends State<PropertyListScreen> {
+  late final PagedList<PropertySummary> _list = PagedList(
+    fetch: (token, cancel) => widget.repository.list(
+      keyword: _keyword,
+      cursor: token,
+      cancel: cancel,
+    ),
+    idOf: (property) => property.propertyId,
+  );
+  String _keyword = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _list.reload();
+  }
+
+  @override
+  void dispose() {
+    _list.dispose();
+    super.dispose();
+  }
+
+  void _search(String keyword) {
+    setState(() => _keyword = keyword);
+    _list.reload();
+  }
+
+  void _open(PropertySummary property) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PropertyDetailScreen(
+          propertyId: property.propertyId,
+          repository: widget.repository,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final searching = _keyword.isNotEmpty;
+    return Scaffold(
+      appBar: AppBar(title: const Text('매물')),
+      body: SafeArea(
+        child: Column(
+          children: [
+            DebouncedSearchField(
+              label: '매물 검색',
+              hint: '매물명, 주소 또는 연결 고객명을 입력해 주세요.',
+              onSearch: _search,
+            ),
+            Expanded(
+              child: PagedListBody<PropertySummary>(
+                list: _list,
+                emptyTitle:
+                    searching ? '조건에 맞는 매물이 없습니다.' : '등록된 매물이 없습니다.',
+                emptyBody: searching ? '검색어를 바꿔 다시 찾아 보세요.' : null,
+                itemBuilder: (context, property) => _PropertyCard(
+                  property: property,
+                  onTap: () => _open(property),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PropertyCard extends StatelessWidget {
+  const _PropertyCard({required this.property, required this.onTap});
+
+  final PropertySummary property;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final offers = [
+      for (final offer in property.offers)
+        if (offer.summaryText != null) offer.summaryText!,
+    ];
+    final occupancy = occupancyLabel(property.occupancyStatus);
+    final meta = [
+      if (property.categoryName.isNotEmpty) property.categoryName,
+      ?occupancy,
+    ].join(' · ');
+    return SectionCard(
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            property.name,
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
+          ),
+          if (property.isDraft)
+            const Padding(
+              padding: EdgeInsets.only(top: 2),
+              child: Text(
+                '임시저장',
+                style: TextStyle(
+                  color: SairoColors.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          if (property.fullAddress != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                property.fullAddress!,
+                style: const TextStyle(color: SairoColors.ink2),
+              ),
+            ),
+          if (meta.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                meta,
+                style: const TextStyle(color: SairoColors.ink2, fontSize: 13),
+              ),
+            ),
+          for (final offer in offers)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(offer),
+            ),
+          if (property.leaseEndDate != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '임대 만기 ${formatCalendarDate(property.leaseEndDate!)}',
+                style: const TextStyle(color: SairoColors.ink2, fontSize: 13),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

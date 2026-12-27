@@ -20,6 +20,14 @@ int? _int(Object? value) => value is num ? value.toInt() : null;
 
 enum SaveOutcome { notSaved, unknown }
 
+/// 호출한 쪽이 요청을 직접 취소했다. 오류가 아니므로 화면에 보이지 않고 세션 만료로도 알리지 않는다.
+class RequestCancelledException implements Exception {
+  const RequestCancelledException();
+
+  @override
+  String toString() => 'RequestCancelledException';
+}
+
 /// 서버 응답을 받지 못한 이유. 화면 문구를 고르는 데만 쓴다.
 enum NetworkKind { timeout, connection, other }
 

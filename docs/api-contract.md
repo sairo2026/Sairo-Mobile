@@ -27,6 +27,18 @@
   - 앱은 이 상태별로 홈 안내를 달리하고, 웹에서 실제로 할 수 있는 일이 있는 상태에만 "웹에서 이용할 수 있다"는 안내를 붙입니다(접근이 끝난 `REMOVED`·`RETURN_EXPIRED`에는 붙이지 않음).
 - 세션 쿠키는 메모리에만 두므로 앱을 완전히 닫았다 열면 다시 로그인합니다(쿠키를 기기에 저장하는 방식은 보안 저장소 검토 뒤 별도 PR).
 
+## 목록·상세 읽기(앱 구현 기준, 서버 `cbdd0097` 코드 점검)
+
+실서버 호출은 하지 않았습니다. 모두 읽기 전용이며, 앱은 형식이 계약과 다르면(필수 필드 누락·잘못된 타입·존재하지 않는 날짜) 계약 오류로 처리하고 서버 `message`는 보이지 않습니다. 선택 필드는 키가 없거나 null일 때만 "없음"입니다.
+
+- `GET /api/home?todayVisitLimit=20`(직원 이상 전체): `todayScheduledVisits`(최대 limit건), `todayScheduledVisitCount`(전체 건수), `openTasks`. `openTasks`는 **오늘까지 마감인 미완료 업무만, 서버가 100건에서 자른 목록**이라 길이가 전체 건수가 아닙니다. 앱은 100건이면 "100건 이상"으로 표기합니다.
+- `POST /api/customers/slice`, `POST /api/properties/slice`(**대표·소속공인중개사만**, 중개보조원은 403): 본문 `{criteria:{keyword?}, size, cursor?}`. `criteria`는 필수이고 `cursor`를 보낼 때는 `page`를 보내면 400입니다. 응답 `{items, hasNext, nextCursor, ...}`에서 `hasNext`와 `nextCursor`가 서로 맞지 않으면 계약 오류로 봅니다. 검색어는 URL이 아니라 본문으로만 보냅니다. 미납 제한(`PAYMENT_OVERDUE`)에서도 두 POST는 막히지 않습니다(`OfficeWriteRestrictionInterceptor`).
+- `GET /api/customers/{id}`, `GET /api/properties/{id}`: 상세. 고객은 `status`(`ACTIVE`·`ARCHIVED`·`MERGED`)와 `mergedIntoCustomerId`를 읽습니다. 매물 사진·사용자 정의 항목·방문·계약은 이번 범위에서 읽지 않습니다.
+- `GET /api/tasks`(직원 이상 전체): 쪽 번호 방식(`page` 0부터, `size` 25). 중개보조원은 서버가 본인 업무만 주며 다른 담당자를 보내면 403이라 앱은 담당자 조건을 보내지 않습니다. 업무 한 건을 읽는 경로가 없어 상세는 목록 항목으로 보입니다.
+- `GET /api/memberships/me`: "내 업무"의 `assigneeMembershipId`를 얻는 데 씁니다. 이 응답은 사용자의 최신 소속 기록이라, 앱은 `status == APPROVED`이고 `officeId`·`role`이 로그인 세션과 같을 때만 번호를 쓰고 아니면 계약 오류로 처리합니다(담당자 조건 없는 목록으로 대신하지 않음).
+- `GET /api/auth/context`의 `role`(`OWNER`·`AGENT`·`DEPUTY`)·`officeId`·`reconsentRequired`로 하단 탭을 정합니다. 약관 재동의가 필요하면 업무 데이터를 열지 않습니다. 모르는 `role`은 권한을 넓히지 않고 홈·더보기만 둡니다.
+- 전화·문자 실행은 새 의존성과 플랫폼 설정 검토가 필요해 이번에는 번호를 화면에 보이기만 합니다.
+
 ## 오류 응답
 
 `{code, message, traceId, retryable, fieldErrors[{field, code, message}], retryAfterSeconds?}`

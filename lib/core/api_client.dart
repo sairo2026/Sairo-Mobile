@@ -143,6 +143,7 @@ class ApiClient {
 
   /// [requireXsrf]가 true인 쓰기 요청은 XSRF 쿠키를 얻지 못하면 보내지 않고 연결 오류로 처리한다.
   /// [reportSessionExpiry]가 true면 401 UNAUTHENTICATED를 [sessionExpired]로 알린다.
+  /// [cancelToken]으로 취소하면 [RequestCancelledException]을 던진다(오류·세션 만료로 알리지 않는다).
   /// 로그인 여부를 직접 묻는 호출(시작 시 세션 확인, 로그인, 로그아웃)은 false로 보내 호출자가 해석한다.
   Future<Response<dynamic>> send(
     String method,
@@ -153,6 +154,7 @@ class ApiClient {
     String? ifMatch,
     bool reportSessionExpiry = true,
     bool requireXsrf = false,
+    CancelToken? cancelToken,
   }) async {
     try {
       return await _send(
@@ -163,6 +165,7 @@ class ApiClient {
         idempotencyKey: idempotencyKey,
         ifMatch: ifMatch,
         requireXsrf: requireXsrf,
+        cancelToken: cancelToken,
       );
     } on ApiError catch (error) {
       if (reportSessionExpiry &&
@@ -182,6 +185,7 @@ class ApiClient {
     String? idempotencyKey,
     String? ifMatch,
     bool requireXsrf = false,
+    CancelToken? cancelToken,
   }) async {
     if (!_isRelativePath(path)) {
       throw ArgumentError.value(path, 'path', '서버 상대 경로만 보낼 수 있습니다.');
@@ -211,6 +215,7 @@ class ApiClient {
         path,
         data: data,
         queryParameters: query,
+        cancelToken: cancelToken,
         options: Options(
           method: method.toUpperCase(),
           headers: headers,
@@ -220,6 +225,9 @@ class ApiClient {
         ),
       );
     } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) {
+        throw const RequestCancelledException();
+      }
       final failed = error.response;
       if (failed != null && failed.statusCode != null) {
         throw ApiError.fromResponse(failed.statusCode!, _decode(failed.data));

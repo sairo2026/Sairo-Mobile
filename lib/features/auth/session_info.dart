@@ -1,4 +1,5 @@
 import '../../core/api_error.dart';
+import '../../core/wire.dart';
 
 /// 서버가 판정한 접근 상태(`GET /api/auth/context`의 accessCondition).
 enum AccessCondition {
@@ -25,54 +26,26 @@ enum AccessCondition {
   }
 }
 
-final _instantPattern = RegExp(
-  r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?'
-  r'(?:[zZ]|[+-](\d{2})(?::?(\d{2}))?)$',
-);
+/// 사무소 안의 역할(`GET /api/auth/context`의 role). 서버 권한 규칙이 이 값으로 갈린다.
+/// 대표·소속공인중개사는 고객·매물을 다루고, 중개보조원은 본인 업무와 담당 방문만 본다.
+enum OfficeRole {
+  owner('OWNER'),
+  agent('AGENT'),
+  deputy('DEPUTY');
 
-bool _isLeapYear(int year) =>
-    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+  const OfficeRole(this.wire);
 
-int _daysInMonth(int year, int month) => switch (month) {
-      2 => _isLeapYear(year) ? 29 : 28,
-      4 || 6 || 9 || 11 => 30,
-      _ => 31,
-    };
+  final String wire;
 
-/// 시각 필드를 읽는다. 키가 없거나 null이면 null(그 값이 없다는 뜻)이다.
-/// 값이 있는데 문자열이 아니거나, 시간대 표기가 없거나, 존재하지 않는 날짜·시각(2월 30일, 13월,
-/// 24시, 60초 등)이면 계약 오류다. `DateTime.parse`는 2월 30일을 3월 2일로 보정하므로
-/// 먼저 각 구성 요소를 직접 범위 검사한 뒤에만 해석한다.
-DateTime? _parseInstant(Object? raw) {
-  if (raw == null) {
+  /// 이 앱이 모르는 값이면 null이다(권한을 넓게 가정하지 않는다).
+  static OfficeRole? parse(String value) {
+    for (final role in values) {
+      if (role.wire == value) {
+        return role;
+      }
+    }
     return null;
   }
-  final match = raw is String ? _instantPattern.firstMatch(raw) : null;
-  if (match == null) {
-    throw ApiError.contract();
-  }
-  int part(int group) => int.parse(match.group(group)!);
-  final year = part(1);
-  final month = part(2);
-  final day = part(3);
-  final offsetHour = match.group(7) == null ? 0 : part(7);
-  final offsetMinute = match.group(8) == null ? 0 : part(8);
-  if (month < 1 ||
-      month > 12 ||
-      day < 1 ||
-      day > _daysInMonth(year, month) ||
-      part(4) > 23 ||
-      part(5) > 59 ||
-      part(6) > 59 ||
-      offsetHour > 23 ||
-      offsetMinute > 59) {
-    throw ApiError.contract();
-  }
-  final parsed = DateTime.tryParse(raw as String);
-  if (parsed == null) {
-    throw ApiError.contract();
-  }
-  return parsed.toUtc();
 }
 
 /// 로그인한 사람의 현재 세션 정보. 홈에 보이는 값만 담는다.
@@ -86,6 +59,9 @@ class SessionInfo {
     this.returnPeriodEndsAt,
     this.restrictionReason,
     this.removalReason,
+    this.role,
+    this.officeId,
+    this.reconsentRequired = false,
   });
 
   final int userId;
@@ -105,6 +81,30 @@ class SessionInfo {
 
   /// `REMOVED`의 구분(`RESIGNED`·`REMOVED`·`SUSPENDED`).
   final String? removalReason;
+
+  /// 승인된 소속의 역할. 소속이 없거나 이 앱이 모르는 값이면 null이다.
+  final OfficeRole? role;
+
+  /// 승인된 소속의 사무소 번호. 소속이 없으면 null이다.
+  final int? officeId;
+
+  /// 개정된 약관에 다시 동의해야 업무 API를 쓸 수 있는 상태. 키가 없거나 null이면 false다.
+  final bool reconsentRequired;
+
+  /// 업무 데이터(홈 요약·업무)를 읽을 수 있는 상태. 웹의 접근 판정과 같이 `ACTIVE`와 `PAYMENT_OVERDUE`(읽기만)만
+  /// 해당하고, 약관 재동의가 필요하거나 역할을 알 수 없으면 열지 않는다.
+  bool get canViewBusinessData =>
+      !reconsentRequired &&
+      role != null &&
+      (accessCondition == AccessCondition.active ||
+          accessCondition == AccessCondition.paymentOverdue);
+
+  /// 매물·고객은 대표와 소속공인중개사만 볼 수 있다(서버 `AGENT_OR_OWNER`).
+  bool get canViewPropertiesAndCustomers =>
+      canViewBusinessData && role != OfficeRole.deputy;
+
+  /// 미납·구독 종료로 읽기만 가능한 사무소.
+  bool get isReadOnlyOffice => accessCondition == AccessCondition.paymentOverdue;
 
   /// 고객에게 보이는 역할 묶음(대표/직원). 서버 코드를 그대로 보이지 않는다.
   String? get roleLabel => switch (roleGroup) {
@@ -130,9 +130,12 @@ class SessionInfo {
     }
     final office = context['officeName'];
     final group = context['roleGroup'];
-    final returnEndsAt = _parseInstant(context['returnPeriodEndsAt']);
+    final returnEndsAt = parseInstantOrNull(context['returnPeriodEndsAt']);
     final restriction = context['restrictionReason'];
     final removal = context['removalReason'];
+    final roleCode = optString(context, 'role');
+    final officeId = optId(context, 'officeId');
+    final reconsent = optBool(context, 'reconsentRequired') ?? false;
     return SessionInfo(
       userId: userId.toInt(),
       displayName: name.trim(),
@@ -144,6 +147,9 @@ class SessionInfo {
       returnPeriodEndsAt: returnEndsAt,
       restrictionReason: restriction is String ? restriction : null,
       removalReason: removal is String ? removal : null,
+      role: roleCode == null ? null : OfficeRole.parse(roleCode),
+      officeId: officeId,
+      reconsentRequired: reconsent,
     );
   }
 }

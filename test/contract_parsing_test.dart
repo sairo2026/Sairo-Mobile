@@ -464,11 +464,11 @@ void main() {
           });
       List<String> tabs(SessionInfo session) => shellTabsFor(session).map((t) => t.label).toList();
 
-      expect(tabs(s('ACTIVE')), ['홈', '매물', '고객', '더보기']);
-      expect(tabs(s('ACTIVE', role: 'AGENT')), ['홈', '매물', '고객', '더보기']);
-      expect(tabs(s('ACTIVE', role: 'DEPUTY')), ['홈', '더보기']);
+      expect(tabs(s('ACTIVE')), ['홈', '매물', '고객', '방문 조율', '더보기']);
+      expect(tabs(s('ACTIVE', role: 'AGENT')), ['홈', '매물', '고객', '방문 조율', '더보기']);
+      expect(tabs(s('ACTIVE', role: 'DEPUTY')), ['홈', '방문 조율', '더보기']);
       expect(s('ACTIVE', role: 'DEPUTY').canViewBusinessData, true);
-      expect(tabs(s('PAYMENT_OVERDUE')), ['홈', '매물', '고객', '더보기']);
+      expect(tabs(s('PAYMENT_OVERDUE')), ['홈', '매물', '고객', '방문 조율', '더보기']);
       expect(s('PAYMENT_OVERDUE').isReadOnlyOffice, true);
       expect(s('ACTIVE').isReadOnlyOffice, false);
       for (final condition in [
@@ -488,8 +488,8 @@ void main() {
       expect(tabs(s('ACTIVE', role: 'SOMETHING')), ['홈', '더보기']);
       expect(
         shellTabsFor(s('ACTIVE')).map((t) => t.label),
-        isNot(contains('방문 조율')),
-        reason: '연결된 화면이 없는 항목은 탭에 두지 않는다',
+        contains('방문 조율'),
+        reason: '조율 목록을 열 수 있는 직원에게 탭을 보인다',
       );
     });
   });

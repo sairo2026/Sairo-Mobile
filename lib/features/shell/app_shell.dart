@@ -11,6 +11,8 @@ import '../properties/property_api.dart';
 import '../properties/property_list_screen.dart';
 import '../tasks/task_api.dart';
 import '../tasks/task_list_screen.dart';
+import '../visits/visit_api.dart';
+import '../visits/visit_screen.dart';
 import 'home_screen.dart';
 import 'more_screen.dart';
 
@@ -18,6 +20,7 @@ enum ShellTab {
   home('홈', Icons.home_outlined, Icons.home),
   properties('매물', Icons.apartment_outlined, Icons.apartment),
   customers('고객', Icons.people_outline, Icons.people),
+  visits('방문 조율', Icons.event_outlined, Icons.event),
   more('더보기', Icons.more_horiz, Icons.more_horiz);
 
   const ShellTab(this.label, this.icon, this.selectedIcon);
@@ -29,13 +32,14 @@ enum ShellTab {
 
 /// 계정이 열 수 있는 하단 탭. 서버 권한과 같이 매물·고객은 대표와 소속공인중개사만 보고(웹의 메뉴와 같다),
 /// 업무 데이터를 읽을 수 없는 접근 상태에서는 홈과 더보기만 둔다.
-/// 연결된 화면이 없는 방문 조율 같은 항목은 탭에 두지 않는다.
+/// 방문 조율은 직원 이상이 열며 중개보조원의 담당 범위는 서버가 제한한다.
 List<ShellTab> shellTabsFor(SessionInfo session) => [
   ShellTab.home,
   if (session.canViewPropertiesAndCustomers) ...[
     ShellTab.properties,
     ShellTab.customers,
   ],
+  if (session.canViewBusinessData && session.officeId != null) ShellTab.visits,
   ShellTab.more,
 ];
 
@@ -151,6 +155,10 @@ class _TabsScaffoldState extends State<_TabsScaffold> {
     ),
     ShellTab.properties => PropertyListScreen(repository: _properties),
     ShellTab.customers => CustomerListScreen(repository: _customers),
+    ShellTab.visits => VisitListScreen(
+      key: ValueKey(widget.session.accessKey),
+      repository: VisitRepository(widget.client, widget.session.officeId!),
+    ),
     ShellTab.more => ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) => MoreScreen(

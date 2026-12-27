@@ -67,9 +67,9 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
         ),
       ),
     );
-    if (!mounted ||
-        !session.continuesAccessOf(SessionScope.maybeOf(context) ?? session))
-      return;
+    if (!mounted) return;
+    final active = SessionScope.maybeOf(context);
+    if (active == null || !active.continuesAccessOf(session)) return;
     if (id == null) {
       _list.reload();
       return;

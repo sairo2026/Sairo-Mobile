@@ -161,6 +161,20 @@ class _PropertyEditorState extends State<PropertyEditor> {
     final token = _checking = CancelToken();
     var writing = false;
     try {
+      if (retry && original == null) {
+        // 서버의 멱등 범위에는 사무소뿐 아니라 소속 번호도 포함된다.
+        final manager = await widget.customers.myMembershipId(
+          widget.session,
+          token,
+        );
+        if (!mounted || !_allowed) return;
+        if (manager != _pending!['managingMembershipId']) {
+          setState(
+            () => _message = '소속이 달라져 같은 요청을 보낼 수 없습니다. 매물 목록을 확인해 주세요.',
+          );
+          return;
+        }
+      }
       if (retry && original != null) {
         final matched = await widget.repository.confirmPatch(
           original,
@@ -318,7 +332,7 @@ class _PropertyEditorState extends State<PropertyEditor> {
         return Column(
           children: [
             Text(describeError(error).message),
-            if (error.statusCode != 403)
+            if (error is! ApiError || error.statusCode != 403)
               TextButton(
                 onPressed: _categories.load,
                 child: const Text('매물 종류 다시 불러오기'),
@@ -327,8 +341,9 @@ class _PropertyEditorState extends State<PropertyEditor> {
         );
       }
       if (categories == null) return const Text('매물 종류를 불러오는 중입니다.');
-      if (categories.isEmpty)
+      if (categories.isEmpty) {
         return const Text('사용 가능한 매물 종류가 없습니다. 사무소 설정을 확인해 주세요.');
+      }
       return Wrap(
         spacing: 8,
         children: [

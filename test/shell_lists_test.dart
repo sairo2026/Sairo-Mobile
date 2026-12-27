@@ -528,7 +528,7 @@ void main() {
       expect(find.text('14:30 · 서울 강남구 테헤란로 1'), findsOneWidget);
       expect(find.text('09:05 · 서울 강남구 테헤란로 1'), findsOneWidget);
       expect(find.text('이두리'), findsOneWidget);
-      expect(find.text('나머지 5건은 사이로 웹에서 확인할 수 있습니다.'), findsOneWidget);
+      expect(find.text('나머지 5건은 날짜별 일정에서 확인할 수 있습니다.'), findsOneWidget);
       expect(find.text('오늘까지 마감인 미완료 업무 2건'), findsOneWidget);
       expect(find.textContaining('기한이 지났습니다'), findsOneWidget);
       expect(

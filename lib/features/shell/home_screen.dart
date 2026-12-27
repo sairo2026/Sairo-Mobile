@@ -110,10 +110,12 @@ class HomeScreen extends StatefulWidget {
     required this.session,
     required this.repository,
     required this.onOpenTasks,
+    required this.onOpenCalendar,
   });
 
   final SessionInfo session;
   final HomeRepository repository;
+  final VoidCallback onOpenCalendar;
   final VoidCallback onOpenTasks;
 
   @override
@@ -159,7 +161,16 @@ class _HomeScreenState extends State<HomeScreen> {
     final session = widget.session;
     final businessData = session.canViewBusinessData;
     return Scaffold(
-      appBar: AppBar(title: const Text('홈')),
+      appBar: AppBar(
+        title: const Text('홈'),
+        actions: [
+          if (businessData && session.officeId != null)
+            TextButton(
+              onPressed: widget.onOpenCalendar,
+              child: const Text('날짜별 일정'),
+            ),
+        ],
+      ),
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: _refresh,
@@ -312,7 +323,7 @@ class _VisitsCard extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text(
-                '나머지 ${formatCount(hidden)}건은 사이로 웹에서 확인할 수 있습니다.',
+                '나머지 ${formatCount(hidden)}건은 날짜별 일정에서 확인할 수 있습니다.',
                 style: const TextStyle(color: SairoColors.ink2),
               ),
             ),

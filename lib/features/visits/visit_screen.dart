@@ -83,7 +83,7 @@ class _VisitListScreenState extends State<VisitListScreen> {
                 itemBuilder: (context, visit) => SectionCard(
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => _VisitDetail(
+                      builder: (_) => VisitDetailScreen(
                         repository: widget.repository,
                         id: visit.id,
                       ),
@@ -138,12 +138,12 @@ class _Summary extends StatelessWidget {
   }
 }
 
-class _VisitDetail extends StatefulWidget {
-  const _VisitDetail({required this.repository, required this.id});
+class VisitDetailScreen extends StatefulWidget {
+  const VisitDetailScreen({super.key, required this.repository, required this.id});
   final VisitRepository repository;
   final int id;
   @override
-  State<_VisitDetail> createState() => _VisitDetailState();
+  State<VisitDetailScreen> createState() => _VisitDetailState();
 }
 
 String _times(List<VisitTime> times) => times.isEmpty
@@ -155,7 +155,7 @@ String _times(List<VisitTime> times) => times.isEmpty
           )
           .join('\n');
 
-class _VisitDetailState extends State<_VisitDetail> {
+class _VisitDetailState extends State<VisitDetailScreen> {
   late final _state = ResourceState<VisitDetails>(
     fetch: (cancel) => widget.repository.detail(widget.id, cancel),
   );

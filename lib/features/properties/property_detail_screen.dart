@@ -7,6 +7,8 @@ import '../../core/paged_list.dart';
 import '../../core/widgets/info_row.dart';
 import '../../core/widgets/status_views.dart';
 import '../auth/session_scope.dart';
+import '../customers/customer_api.dart';
+import '../customers/customer_detail_screen.dart';
 import 'property_api.dart';
 
 /// 매물 상세(읽기 전용). 사진·사용자 정의 항목·방문·계약은 이번 화면에서 보이지 않는다.
@@ -15,10 +17,12 @@ class PropertyDetailScreen extends StatefulWidget {
     super.key,
     required this.propertyId,
     required this.repository,
+    required this.customers,
   });
 
   final int propertyId;
   final PropertyRepository repository;
+  final CustomerRepository customers;
 
   @override
   State<PropertyDetailScreen> createState() => _PropertyDetailScreenState();
@@ -34,6 +38,22 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
   void initState() {
     super.initState();
     _state.load();
+  }
+
+  Future<void> _openCustomer(int id) async {
+    if (_state.loading || _state.error != null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => CustomerDetailScreen(
+          customerId: id,
+          repository: widget.customers,
+        ),
+      ),
+    );
+    // 고객명 수정 또는 접근 권한 변경을 매물의 연결 목록에도 반영한다.
+    if (mounted && !lacksPropertyAndCustomerAccess(context)) {
+      await _state.load();
+    }
   }
 
   @override
@@ -58,7 +78,10 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
             if (property != null && error == null) {
               return RefreshIndicator(
                 onRefresh: _state.load,
-                child: _Body(property: property),
+                child: _Body(
+                  property: property,
+                  openCustomer: _state.loading ? null : _openCustomer,
+                ),
               );
             }
             if (error != null) {
@@ -78,9 +101,40 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.property});
+  const _Body({required this.property, required this.openCustomer});
+
+  final ValueChanged<int>? openCustomer;
 
   final PropertyDetail property;
+
+  Widget _partyCard(PropertyParty party) {
+    final id = party.customerId;
+    final open = openCustomer;
+    final label = Text([
+      party.customerName,
+      if (party.roleLabel != null) party.roleLabel!,
+      '${formatCalendarDate(party.startDate)}부터'
+          '${party.endDate == null ? '' : ' ${formatCalendarDate(party.endDate!)}까지'}',
+    ].join(' · '));
+    // 이름으로 고객을 추정하거나 전화번호를 미리 불러오지 않는다.
+    final onTap = id != null && open != null && party.roleLabel != null
+        ? () => open(id)
+        : null;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: SectionCard(
+        onTap: onTap,
+        child: onTap == null
+            ? label
+            : Row(
+                children: [
+                  Expanded(child: label),
+                  const Icon(Icons.chevron_right, semanticLabel: '고객 상세 보기'),
+                ],
+              ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -170,19 +224,7 @@ class _Body extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleMedium),
           ),
           for (final party in property.parties)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: SectionCard(
-                child: Text(
-                  [
-                    party.customerName,
-                    if (party.roleLabel != null) party.roleLabel!,
-                    '${formatCalendarDate(party.startDate)}부터'
-                        '${party.endDate == null ? '' : ' ${formatCalendarDate(party.endDate!)}까지'}',
-                  ].join(' · '),
-                ),
-              ),
-            ),
+            _partyCard(party),
         ],
         if (property.description != null) ...[
           const SizedBox(height: 16),

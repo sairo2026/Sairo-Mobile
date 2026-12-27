@@ -7,14 +7,20 @@ import '../../core/widgets/debounced_search_field.dart';
 import '../../core/widgets/info_row.dart';
 import '../../core/widgets/paged_list_body.dart';
 import '../auth/session_scope.dart';
+import '../customers/customer_api.dart';
 import 'property_api.dart';
 import 'property_detail_screen.dart';
 
 /// 매물 목록(읽기 전용). 검색어는 입력이 멈춘 뒤 요청 본문으로만 보낸다.
 class PropertyListScreen extends StatefulWidget {
-  const PropertyListScreen({super.key, required this.repository});
+  const PropertyListScreen({
+    super.key,
+    required this.repository,
+    required this.customers,
+  });
 
   final PropertyRepository repository;
+  final CustomerRepository customers;
 
   @override
   State<PropertyListScreen> createState() => _PropertyListScreenState();
@@ -54,6 +60,7 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
         builder: (_) => PropertyDetailScreen(
           propertyId: property.propertyId,
           repository: widget.repository,
+          customers: widget.customers,
         ),
       ),
     );

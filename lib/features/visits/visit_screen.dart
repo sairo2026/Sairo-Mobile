@@ -217,7 +217,10 @@ class _VisitDetailState extends State<_VisitDetail> {
                       label:
                           data.visit.properties[item.candidateId] ?? '이전 후보 매물',
                       value: [
-                        if (item.state == 'RESCHEDULE_REQUIRED') '재조율 필요',
+                        item.resultLabel,
+                        if (item.result == 'SCHEDULED' &&
+                            item.state == 'RESCHEDULE_REQUIRED')
+                          '재조율 필요',
                         if (item.state != 'RESCHEDULE_REQUIRED' &&
                             item.state != 'VALID')
                           '상태 확인 필요',
@@ -248,10 +251,13 @@ class _VisitDetailState extends State<_VisitDetail> {
                                 label: '방문 소요 시간',
                                 value: '${candidate.duration}분',
                               ),
-                              InfoRow(
-                                label: '신청 가능 시간',
-                                value: _times(candidate.available),
-                              ),
+                              if (data.showsApplicableTimes(candidate.id))
+                                InfoRow(
+                                  label: '신청 가능 시간',
+                                  value: candidate.available.isEmpty
+                                      ? '현재 신청할 수 있는 시간 없음'
+                                      : _times(candidate.available),
+                                ),
                             ],
                           ],
                         ),

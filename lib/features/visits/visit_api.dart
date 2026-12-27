@@ -103,6 +103,7 @@ class VisitSchedule {
     : candidateId = reqId(row, 'candidatePropertyId'),
       start = optInstant(row, 'scheduledStartAt'),
       end = optInstant(row, 'scheduledEndAt'),
+      result = reqText(row, 'result'),
       state = reqText(row, 'state') {
     if ((start == null) != (end == null) ||
         (start != null && !start!.isBefore(end!))) {
@@ -113,6 +114,14 @@ class VisitSchedule {
   final DateTime? start;
   final DateTime? end;
   final String state;
+  final String result;
+  String get resultLabel => switch (result) {
+    'SCHEDULED' => '방문 예정',
+    'COMPLETED' => '방문 완료',
+    'NO_SHOW' => '방문 불참',
+    'CANCELLED' => '취소된 일정',
+    _ => '결과 확인 필요',
+  };
 }
 
 class VisitDetails {
@@ -141,6 +150,14 @@ class VisitDetails {
   final List<VisitTime> preferences;
   final List<VisitCandidate> candidates;
   final List<VisitSchedule> schedule;
+
+  // 서버가 이 두 상태에서 아직 취소되지 않은 일정이 없는 후보만 계산한다.
+  bool showsApplicableTimes(int candidateId) =>
+      (visit.status == 'FINAL_CONFIRMATION_REQUIRED' ||
+          visit.status == 'APPLYING') &&
+      !schedule.any(
+        (item) => item.candidateId == candidateId && item.result != 'CANCELLED',
+      );
 }
 
 class VisitRepository {

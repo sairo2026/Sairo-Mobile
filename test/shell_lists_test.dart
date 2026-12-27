@@ -105,7 +105,10 @@ void main() {
           jsonBody(200, page(request.uri.queryParametersAll['status']!.contains('RESCHEDULE_REQUIRED')
               ? [visit] : []));
       server.overrides['GET $path/1'] = (_) => jsonBody(200, {
-        ...visit, 'scheduleItems': <Object?>[],
+        ...visit, 'scheduleItems': [
+          {'candidatePropertyId': 11, 'result': 'CANCELLED', 'state': 'VALID',
+           'scheduledStartAt': '2026-12-27T01:00:00Z', 'scheduledEndAt': '2026-12-27T01:30:00Z'},
+        ],
         'customerTimeSlots': [
           {'startsAt': '2026-12-27T01:00:00Z', 'endsAt': '2026-12-27T02:00:00Z'},
         ],
@@ -116,9 +119,11 @@ void main() {
       await tester.tap(find.text('테스트빌 302호'));
       await settle(tester);
       expect(find.text('방문 조율 상세'), findsOneWidget);
-      expect(find.textContaining('2026년 12월 27일 10:00'), findsOneWidget);
+      expect(find.text('2026년 12월 27일 10:00 ~ 2026년 12월 27일 11:00'), findsOneWidget);
+      expect(find.textContaining('취소된 일정'), findsOneWidget);
+      expect(find.text('신청 가능 시간'), findsNothing);
       await tester.pageBack();
-      await settle(tester);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('확정'));
       await settle(tester);
       expect(find.text('테스트빌 302호'), findsNothing);

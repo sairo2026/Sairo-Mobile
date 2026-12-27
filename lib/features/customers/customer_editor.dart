@@ -82,12 +82,26 @@ class _CustomerEditorState extends State<CustomerEditor> {
         key: _value(key).isEmpty ? null : _value(key),
   };
 
+  bool _validPhone(String value) {
+    final digits = value.replaceAll(RegExp(r'\D'), '');
+    return RegExp(r'^\+?[0-9()\- ]+$').hasMatch(value) &&
+        value.length <= 30 &&
+        digits.length >= 7 &&
+        digits.length <= 15;
+  }
+
   String? _validate() {
     if (_value('name').isEmpty) return '고객 이름 또는 법인명을 입력해 주세요.';
     if (_fields.values.any(
       (field) => RegExp(r'\d{6}\s?-?\s?[1-8]\d{6}').hasMatch(field.text),
     )) {
       return '주민등록번호 등 민감한 정보는 입력할 수 없습니다.';
+    }
+    for (final key in ['phone', 'secondaryPhone']) {
+      final value = _value(key);
+      if (value.isNotEmpty && value != _original[key] && !_validPhone(value)) {
+        return '연락처는 숫자 7~15자리로 입력해 주세요. 국가 코드와 괄호, 공백, 붙임표도 쓸 수 있습니다.';
+      }
     }
     if (_value('email').isNotEmpty &&
         _original['email'] != _value('email') &&
@@ -135,11 +149,12 @@ class _CustomerEditorState extends State<CustomerEditor> {
       if (_pending == null) {
         final changes = _changes();
         final phone = _value('phone');
-        if (_duplicateWarning == null &&
+        if (_validPhone(phone) &&
+            _duplicateWarning == null &&
             (changes.containsKey('name') || changes.containsKey('phone'))) {
           final duplicates = await widget.repository.duplicates(
             _value('name'),
-            phone.isEmpty ? null : phone,
+            phone,
             customer?.customerId,
             token,
           );
@@ -151,7 +166,7 @@ class _CustomerEditorState extends State<CustomerEditor> {
                 .join(', ');
             setState(
               () => _duplicateWarning =
-                  '이름이나 연락처가 같은 고객이 있습니다. $names. 다른 고객인지 확인해 주세요.',
+                  '이름과 연락처가 모두 같은 고객이 있습니다. $names. 다른 고객인지 확인해 주세요.',
             );
             return;
           }
@@ -210,12 +225,12 @@ class _CustomerEditorState extends State<CustomerEditor> {
           : await widget.repository.update(customer, _pending!);
       if (mounted) Navigator.of(context).pop(id);
     } on RequestCancelledException {
-      if (mounted)
-        setState(
-          () => _message = _pending != null
-              ? '저장 여부를 확인해 주세요. 입력 내용은 이 화면에 남아 있습니다.'
-              : '요청이 중단되었습니다. 다시 시도해 주세요.',
-        );
+      if (!mounted) return;
+      setState(
+        () => _message = _pending != null
+            ? '저장 여부를 확인해 주세요. 입력 내용은 이 화면에 남아 있습니다.'
+            : '요청이 중단되었습니다. 다시 시도해 주세요.',
+      );
     } on ApiError catch (error) {
       if (!mounted) return;
       if (writing && !recovering && !error.isWriteOutcomeUnknown) {

@@ -227,9 +227,9 @@ class CustomerRepository {
   }
 
   Future<List<CustomerSummary>> duplicates(
-      String name, String? phone, int? excludeId, CancelToken cancel) async {
+      String name, String phone, int? excludeId, CancelToken cancel) async {
     final result = await _client.send('POST', '/api/customers/duplicate-candidates',
-      data: {'name': name, 'phone': ?phone, 'excludeCustomerId': ?excludeId},
+      data: {'name': name, 'phone': phone, 'excludeCustomerId': ?excludeId},
       requireXsrf: true, cancelToken: cancel);
     return reqList(asObject(result.data), 'items', CustomerSummary.fromJson);
   }

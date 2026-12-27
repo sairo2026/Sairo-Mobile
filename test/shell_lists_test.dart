@@ -101,13 +101,13 @@ void main() {
 
     testWidgets('중복 후보를 확인한 뒤 등록하고 결과 유실 시 같은 키·본문으로만 재시도한다', (tester) async {
       server.overrides['POST /api/customers/duplicate-candidates'] =
-          (_) => jsonBody(200, {'items': [customer(12)]});
+          (_) => jsonBody(200, {'items': [customer(12, name: '테스트 고객')]});
       server.overrides['POST /api/customers'] =
           (_) => jsonBody(503, errorBody('SERVICE_UNAVAILABLE'));
       await start(tester);
       await press(tester, find.text('고객 등록'));
       for (final field in {
-        'name': '테스트 고객', 'dataSource': '전화', 'dataPurpose': '매물 상담',
+        'name': '테스트 고객', 'phone': '010-1234-5678', 'dataSource': '전화', 'dataPurpose': '매물 상담',
         'retentionUntil': '2099-12-31',
       }.entries) {
         final input = find.byKey(Key('customer-${field.key}'));
@@ -118,6 +118,8 @@ void main() {
       await press(tester, find.text('동의'));
       await press(tester, save);
       expect(find.textContaining('같은 고객이 있습니다'), findsOneWidget);
+      expect(server.where('POST', '/api/customers/duplicate-candidates').single.data,
+          {'name': '테스트 고객', 'phone': '010-1234-5678'});
       expect(server.where('POST', '/api/customers'), isEmpty);
       await press(tester, save);
       expect(find.text('같은 등록 요청으로 확인'), findsOneWidget);
@@ -131,6 +133,43 @@ void main() {
       expect(calls.last.data, calls.first.data);
       expect(calls.first.data['managingMembershipId'], 8);
       expect(find.text('고객 상세'), findsOneWidget);
+    });
+
+    testWidgets('연락처 없이 등록하면 중복 조회를 보내지 않는다', (tester) async {
+      server.overrides['POST /api/customers'] =
+          (_) => jsonBody(201, {'customerId': 7, 'officeId': 3, 'processingBasis': 'CONSENT'});
+      await start(tester);
+      await press(tester, find.text('고객 등록'));
+      for (final field in {
+        'name': '이름만 등록', 'dataSource': '방문', 'dataPurpose': '매물 상담',
+        'retentionUntil': '2099-12-31',
+      }.entries) {
+        final input = find.byKey(Key('customer-${field.key}'));
+        await tester.ensureVisible(input);
+        await tester.enterText(input, field.value);
+        await settle(tester);
+      }
+      await press(tester, find.text('동의'));
+      await press(tester, save);
+      expect(server.where('POST', '/api/customers/duplicate-candidates'), isEmpty);
+      expect(server.where('POST', '/api/customers').single.data.containsKey('phone'), false);
+      expect(find.text('고객 상세'), findsOneWidget);
+    });
+
+    testWidgets('연락처를 지울 때는 중복 조회 없이 null을 보낸다', (tester) async {
+      await start(tester);
+      server.overrides['GET /api/customers/7'] = (_) => jsonBody(200, {
+        ...customerDetail(), 'officeId': 3, 'version': 5, 'phone': '010-1234-5678',
+      });
+      server.overrides['PATCH /api/customers/7'] = (_) => jsonBody(200, {
+        ...customerDetail(), 'officeId': 3, 'version': 6,
+      });
+      await press(tester, find.text('테스트 고객'));
+      await press(tester, find.text('수정'));
+      await tester.enterText(find.byKey(const Key('customer-phone')), '');
+      await press(tester, save);
+      expect(server.where('POST', '/api/customers/duplicate-candidates'), isEmpty);
+      expect(server.where('PATCH', '/api/customers/7').single.data, {'phone': null});
     });
 
     testWidgets('수정할 때 바뀐 값만 보내고 버전 충돌 시 입력 내용을 남긴다', (tester) async {

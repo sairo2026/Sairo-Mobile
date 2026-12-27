@@ -53,7 +53,9 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
         ListenableBuilder(listenable: _state, builder: (context, _) {
           final customer = _state.value;
           if (customer == null || _state.error != null || _state.loading ||
-              !canEditCustomer(context, customer)) return const SizedBox.shrink();
+              !canEditCustomer(context, customer)) {
+            return const SizedBox.shrink();
+          }
           return TextButton(onPressed: () async {
             await Navigator.of(context).push<int>(MaterialPageRoute<int>(
               builder: (_) => CustomerEditor(repository: widget.repository, customer: customer),

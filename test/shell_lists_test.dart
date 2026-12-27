@@ -76,14 +76,82 @@ void main() {
         matching: find.text(label),
       );
 
+  group('방문 조율', () {
+    const path = '/api/visit-coordinations';
+    final visit = {
+      'coordinationId': 1,
+      'officeId': 3,
+      'customerName': '테스트 고객',
+      'managerName': '테스트 담당',
+      'periodStartDate': '2026-12-27',
+      'periodEndDate': '2026-12-29',
+      'candidatePropertyCount': 1,
+      'candidateProperties': [{
+        'candidatePropertyId': 11,
+        'propertyName': '테스트빌 302호',
+        'visitDurationMinutes': 20,
+        'listingClosed': false,
+        'applicableSlots': <Object?>[],
+      }],
+      'status': 'RESCHEDULE_REQUIRED',
+    };
+    Map<String, Object?> page(List<Object?> items) => {
+      'items': items, 'size': 25, 'page': 0, 'totalElements': items.length,
+    };
+
+    testWidgets('중개보조원이 조율 상태별 목록에서 상세와 한국 시각을 확인한다', (tester) async {
+      server.context = staffContext('DEPUTY');
+      server.overrides['GET $path'] = (request) =>
+          jsonBody(200, page(request.uri.queryParametersAll['status']!.contains('RESCHEDULE_REQUIRED')
+              ? [visit] : []));
+      server.overrides['GET $path/1'] = (_) => jsonBody(200, {
+        ...visit, 'scheduleItems': <Object?>[],
+        'customerTimeSlots': [
+          {'startsAt': '2026-12-27T01:00:00Z', 'endsAt': '2026-12-27T02:00:00Z'},
+        ],
+      });
+      await openApp(tester);
+      await openTab(tester, '방문 조율');
+      expect(find.text('재조율 필요'), findsOneWidget);
+      await tester.tap(find.text('테스트빌 302호'));
+      await settle(tester);
+      expect(find.text('방문 조율 상세'), findsOneWidget);
+      expect(find.textContaining('2026년 12월 27일 10:00'), findsOneWidget);
+      await tester.pageBack();
+      await settle(tester);
+      await tester.tap(find.text('확정'));
+      await settle(tester);
+      expect(find.text('테스트빌 302호'), findsNothing);
+      expect(find.text('이 상태에 해당하는 방문 조율이 없습니다.'), findsOneWidget);
+      expect(server.where('GET', path).last.uri.queryParametersAll['status'], ['CONFIRMED']);
+    });
+
+    testWidgets('다른 사무소의 행과 상세의 권한 거절 응답은 표시하지 않는다', (tester) async {
+      server.overrides['GET $path'] = (_) => jsonBody(200, page([{...visit, 'officeId': 99}]));
+      await openApp(tester);
+      await openTab(tester, '방문 조율');
+      expect(find.text('테스트빌 302호'), findsNothing);
+      server.overrides['GET $path'] = (_) => jsonBody(200, page([visit]));
+      server.overrides['GET $path/1'] = (_) => jsonBody(403, errorBody('FORBIDDEN'));
+      await tester.tap(find.text('다시 시도'));
+      await settle(tester);
+      await tester.tap(find.text('테스트빌 302호'));
+      await settle(tester);
+      expect(find.text('권한이 없습니다'), findsOneWidget);
+      expect(find.text(serverMessageSentinel), findsNothing);
+      expect(find.text('다시 시도'), findsNothing);
+    });
+  });
+
   group('하단 탭 셸', () {
-    testWidgets('대표는 홈·매물·고객·더보기를 보고 연결되지 않은 방문 조율 탭은 없다', (tester) async {
+    testWidgets('대표는 방문 조율을 포함한 다섯 탭을 보고 선택 전에는 조율 요청이 없다', (tester) async {
       await openApp(tester);
       expect(navLabel('홈'), findsOneWidget);
       expect(navLabel('매물'), findsOneWidget);
       expect(navLabel('고객'), findsOneWidget);
       expect(navLabel('더보기'), findsOneWidget);
-      expect(find.text('방문 조율'), findsNothing);
+      expect(navLabel('방문 조율'), findsOneWidget);
+      expect(server.where('GET', '/api/visit-coordinations'), isEmpty);
       expect(find.textContaining('준비 중'), findsNothing);
     });
 
@@ -121,6 +189,7 @@ void main() {
         await openApp(tester);
         expect(navLabel('매물'), findsNothing, reason: condition);
         expect(navLabel('고객'), findsNothing, reason: condition);
+        expect(navLabel('방문 조율'), findsNothing, reason: condition);
         expect(server.where('GET', '/api/home'), isEmpty, reason: condition);
         await tester.pumpWidget(const SizedBox());
       }

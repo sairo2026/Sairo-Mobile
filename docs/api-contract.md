@@ -35,6 +35,8 @@
 - `POST /api/customers/slice`, `POST /api/properties/slice`(**대표·소속공인중개사만**, 중개보조원은 403): 본문 `{criteria:{keyword?}, size, cursor?}`. `criteria`는 필수이고 `cursor`를 보낼 때는 `page`를 보내면 400입니다. 응답 `{items, hasNext, nextCursor, ...}`에서 `hasNext`와 `nextCursor`가 서로 맞지 않으면 계약 오류로 봅니다. 검색어는 URL이 아니라 본문으로만 보냅니다. 미납 제한(`PAYMENT_OVERDUE`)에서도 두 POST는 막히지 않습니다(`OfficeWriteRestrictionInterceptor`).
 - `GET /api/customers/{id}`, `GET /api/properties/{id}`: 상세. 고객은 `status`(`ACTIVE`·`ARCHIVED`·`MERGED`)와 `mergedIntoCustomerId`를 읽습니다. 매물 사진·사용자 정의 항목·방문·계약은 이번 범위에서 읽지 않습니다.
 - `GET /api/tasks`(직원 이상 전체): 쪽 번호 방식(`page` 0부터, `size` 25). 중개보조원은 서버가 본인 업무만 주며 다른 담당자를 보내면 403이라 앱은 담당자 조건을 보내지 않습니다. 업무 한 건을 읽는 경로가 없어 상세는 목록 항목으로 보입니다.
+- `GET /api/visit-coordinations`는 사무소가 있는 업무 열람 가능 세션에서 상태별로 25건씩 요청합니다. 진행 중은 시간 수집·조율 가능·최종 확인 필요·신청 중·재조율 필요, 확정은 일정 확정, 종료는 방문 완료·미완료·취소입니다. 중개보조원의 담당 범위는 서버가 적용합니다.
+- `GET /api/visit-coordinations/{coordinationId}`에서 고객 가능 시간, 회신 시각, 후보별 신청 가능 시간, 거래 종료 여부, 일정과 재조율 상태를 읽습니다. 사무소나 상세 번호가 다르면 데이터를 표시하지 않습니다. 조율 생성·링크 발급·확정·변경은 이 탭에서 제공하지 않습니다.
 - `GET /api/memberships/me`: "내 업무"의 `assigneeMembershipId`를 얻는 데 씁니다. 이 응답은 사용자의 최신 소속 기록이라, 앱은 `status == APPROVED`이고 `officeId`·`role`이 로그인 세션과 같을 때만 번호를 쓰고 아니면 계약 오류로 처리합니다(담당자 조건 없는 목록으로 대신하지 않음).
 - `GET /api/auth/context`의 `role`(`OWNER`·`AGENT`·`DEPUTY`)·`officeId`·`reconsentRequired`로 하단 탭을 정합니다. 약관 재동의가 필요하면 업무 데이터를 열지 않습니다. 모르는 `role`은 권한을 넓히지 않고 홈·더보기만 둡니다.
 - **약관 재동의 필요 계정**: 서버(`ReconsentInterceptor`)는 `GET /api/auth/context`·`GET /api/me/session`·로그아웃 등 일부 경로만 열어 두고 나머지(`GET /api/me` 포함)는 403 `RECONSENT_REQUIRED`로 막습니다. 앱은 `/api/me`가 이 오류이면서 `/api/auth/context`가 `reconsentRequired: true`일 때만 context 정보로 세션을 만들고(계정 번호·이름은 알 수 없음) 업무 탭은 열지 않습니다. 그 밖의 `/api/me` 오류는 세션 조회 실패로 처리합니다.

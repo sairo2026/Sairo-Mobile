@@ -7,6 +7,7 @@ import '../../core/format.dart';
 import '../../core/paged_list.dart';
 import '../../core/wire.dart';
 import 'building_data.dart';
+import 'property_photo.dart';
 
 String? dealTypeLabel(String dealType) => switch (dealType) {
   'SALE' => '매매',
@@ -173,7 +174,7 @@ class PropertyParty {
   }
 }
 
-/// 매물 상세(`GET /api/properties/{id}`). 화면에 쓰는 값만 읽고 사진·사용자 정의 항목·방문·계약은 이번 범위에서 읽지 않는다.
+/// 매물 상세(`GET /api/properties/{id}`). 화면에 쓰는 값만 읽고 사용자 정의 항목·방문·계약은 이번 범위에서 읽지 않는다.
 class PropertyDetail {
   const PropertyDetail({
     required this.propertyId,
@@ -184,6 +185,7 @@ class PropertyDetail {
     required this.moveInNegotiable,
     required this.offers,
     required this.parties,
+    this.photos = const [],
     this.officeId,
     this.version,
     this.managingMembershipId,
@@ -211,6 +213,7 @@ class PropertyDetail {
   final bool moveInNegotiable;
   final List<PropertyOffer> offers;
   final List<PropertyParty> parties;
+  final List<PropertyPhoto?> photos;
   final int? officeId;
   final int? version;
   final int? managingMembershipId;
@@ -233,11 +236,19 @@ class PropertyDetail {
 
   factory PropertyDetail.fromJson(Object? raw) {
     final json = asObject(raw);
+    final id = reqId(json, 'propertyId');
+    final office = optId(json, 'officeId');
+    final photos = json['photos'];
     return PropertyDetail(
-      officeId: optId(json, "officeId"),
+      photos: [
+        if (photos is List)
+          for (final photo in photos.take(20))
+            PropertyPhoto.parse(photo, propertyId: id, officeId: office),
+      ],
+      officeId: office,
       version: optId(json, "version"),
       managingMembershipId: optId(json, "managingMembershipId"),
-      propertyId: reqId(json, 'propertyId'),
+      propertyId: id,
       name: reqText(json, 'name'),
       categoryName: reqString(json, 'categoryName').trim(),
       registrationStage: reqString(json, 'registrationStage'),

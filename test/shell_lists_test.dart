@@ -76,6 +76,89 @@ void main() {
         matching: find.text(label),
       );
 
+  group('고객 등록과 기본정보 수정', () {
+    Future<void> start(WidgetTester tester) async {
+      server.overrides['POST /api/customers/slice'] =
+          (_) => jsonBody(200, sliceBody([customer(7, name: '테스트 고객')]));
+      server.overrides['GET /api/memberships/me'] = (_) => jsonBody(200, {
+        'membershipId': 8, 'officeId': 3, 'role': 'OWNER', 'status': 'APPROVED',
+      });
+      server.overrides['GET /api/customers/7'] = (_) => jsonBody(200, {
+        ...customerDetail(), 'officeId': 3, 'version': 5,
+      });
+      await openApp(tester);
+      await openTab(tester, '고객');
+    }
+
+    Future<void> press(WidgetTester tester, Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    final save = find.byKey(const Key('customer-save'));
+
+    testWidgets('중복 후보를 확인한 뒤 등록하고 결과 유실 시 같은 키·본문으로만 재시도한다', (tester) async {
+      server.overrides['POST /api/customers/duplicate-candidates'] =
+          (_) => jsonBody(200, {'items': [customer(12)]});
+      server.overrides['POST /api/customers'] =
+          (_) => jsonBody(503, errorBody('SERVICE_UNAVAILABLE'));
+      await start(tester);
+      await press(tester, find.text('고객 등록'));
+      for (final field in {
+        'name': '테스트 고객', 'dataSource': '전화', 'dataPurpose': '매물 상담',
+        'retentionUntil': '2099-12-31',
+      }.entries) {
+        final input = find.byKey(Key('customer-${field.key}'));
+        await tester.ensureVisible(input);
+        await tester.enterText(input, field.value);
+        await settle(tester);
+      }
+      await press(tester, find.text('동의'));
+      await press(tester, save);
+      expect(find.textContaining('같은 고객이 있습니다'), findsOneWidget);
+      expect(server.where('POST', '/api/customers'), isEmpty);
+      await press(tester, save);
+      expect(find.text('같은 등록 요청으로 확인'), findsOneWidget);
+      server.overrides['POST /api/customers'] =
+          (_) => jsonBody(201, {'customerId': 7, 'officeId': 3, 'processingBasis': 'CONSENT'});
+      await press(tester, save);
+      final calls = server.where('POST', '/api/customers').toList();
+      expect(calls, hasLength(2));
+      expect(calls.first.headers['Idempotency-Key'], isNotEmpty);
+      expect(calls.last.headers['Idempotency-Key'], calls.first.headers['Idempotency-Key']);
+      expect(calls.last.data, calls.first.data);
+      expect(calls.first.data['managingMembershipId'], 8);
+      expect(find.text('고객 상세'), findsOneWidget);
+    });
+
+    testWidgets('수정할 때 바뀐 값만 보내고 버전 충돌 시 입력 내용을 남긴다', (tester) async {
+      server.overrides['PATCH /api/customers/7'] =
+          (_) => jsonBody(409, errorBody('VERSION_CONFLICT'));
+      await start(tester);
+      await press(tester, find.text('테스트 고객'));
+      await press(tester, find.text('수정'));
+      await tester.enterText(find.byKey(const Key('customer-memo')), '연락 희망');
+      await press(tester, save);
+      final call = server.where('PATCH', '/api/customers/7').single;
+      expect(call.headers['If-Match'], '5');
+      expect(call.data, {'memo': '연락 희망'});
+      expect(find.textContaining('다른 수정이 있습니다'), findsOneWidget);
+      expect(find.text('연락 희망'), findsOneWidget);
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    });
+
+    testWidgets('읽기 전용 사무소는 고객 등록과 수정 버튼을 볼 수 없다', (tester) async {
+      server.context = staffContext('OWNER', condition: 'PAYMENT_OVERDUE');
+      await start(tester);
+      expect(find.text('고객 등록'), findsNothing);
+      await press(tester, find.text('테스트 고객'));
+      expect(find.text('수정'), findsNothing);
+      expect(server.where('PATCH', '/api/customers/7'), isEmpty);
+    });
+  });
+
   group('기존 이용자 변경 고지', () {
     const status = 'GET /api/legal-notices/status';
     const catalog = 'GET /api/legal-notices/catalog';

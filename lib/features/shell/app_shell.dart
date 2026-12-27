@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../auth/auth_controller.dart';
+import '../auth/existing_notice.dart';
 import '../auth/session_info.dart';
 import '../auth/session_scope.dart';
 import '../customers/customer_api.dart';
@@ -63,6 +64,7 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
+  bool _noticed = false;
   final _navigatorKey = GlobalKey<NavigatorState>();
   late final ValueNotifier<SessionInfo> _session = ValueNotifier(
     widget.session,
@@ -72,6 +74,7 @@ class _AppShellState extends State<AppShell> {
   void didUpdateWidget(AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.session, widget.session)) {
+      _noticed = false;
       _session.value = widget.session;
     }
   }
@@ -84,6 +87,16 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.session.legalNoticePending &&
+        widget.session.identityKnown &&
+        !widget.session.reconsentRequired &&
+        !_noticed) {
+      return ExistingNotice(
+        key: ObjectKey(widget.session),
+        client: widget.client,
+        onClose: () => setState(() => _noticed = true),
+      );
+    }
     return SessionScope(
       session: _session,
       child: NavigatorPopHandler(

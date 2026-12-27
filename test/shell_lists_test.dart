@@ -76,6 +76,71 @@ void main() {
         matching: find.text(label),
       );
 
+  group('기존 이용자 변경 고지', () {
+    const status = 'GET /api/legal-notices/status';
+    const catalog = 'GET /api/legal-notices/catalog';
+    const submit = '/api/legal-notices/confirmations';
+    const item = {
+      'routeCode': 'EXISTING_USER_NOTICE',
+      'itemCode': 'LN_ROLE_CHANGE_NOTICE',
+      'version': '2026-12-24.v1',
+      'contentHash': '7016cb9c66a3c4f24daec4fa2d3ad2c01e49d4b745e1038e59c25263205d98e6',
+      'title': '계정 역할 변경 안내',
+      'body': '사이로의 계정 역할이 대표와 직원 두 가지로 단순해졌습니다. 기존에 입력된 자격·고용 관련 기록은 삭제되지 않으며 대표만 볼 수 있습니다. 사이로의 계정 역할은 소프트웨어 이용 권한이며 법적 자격이나 중개행위 권한과 별개입니다.',
+      'confirmText': '확인',
+      'confirmationMethod': 'BUTTON',
+    };
+
+    setUp(() {
+      server.context['legalNoticePending'] = true;
+      server.overrides[status] = (_) => jsonBody(200, {'legalNoticePending': true});
+      server.overrides[catalog] = (_) => jsonBody(200, {'items': [item]});
+    });
+
+    testWidgets('현행 문구를 본 뒤 명시적으로 한 번만 확인하고 서버 응답을 검증한다', (tester) async {
+      server.overrides['POST $submit'] = (_) => jsonBody(200, {
+        ...item, 'confirmedAt': '2026-12-27T03:00:00Z', 'alreadyConfirmed': false,
+      });
+      await openApp(tester);
+      expect(find.text(item['body']!), findsOneWidget);
+      expect(server.where('POST', submit), isEmpty);
+      await tester.tap(find.text('확인'));
+      await settle(tester);
+      final request = server.where('POST', submit).single;
+      expect(request.headers['X-XSRF-TOKEN'], server.xsrf);
+      expect(request.data, {
+        for (final key in ['routeCode', 'itemCode', 'version', 'contentHash']) key: item[key],
+      });
+      expect(navLabel('홈'), findsOneWidget);
+    });
+
+    testWidgets('문구가 다를 때는 서버에 확인을 보내지 않는다', (tester) async {
+      server.overrides[catalog] = (_) => jsonBody(200, {
+        'items': [{...item, 'body': '변경된 본문'}],
+      });
+      await openApp(tester);
+      expect(find.text('확인'), findsNothing);
+      expect(find.text('변경된 본문'), findsNothing);
+      await tester.tap(find.text('나중에 다시 확인'));
+      await settle(tester);
+      expect(server.where('POST', submit), isEmpty);
+      expect(navLabel('홈'), findsOneWidget);
+    });
+
+    testWidgets('저장 응답 유실 뒤 다시 시도하면 상태만 조회하고 중복 기록하지 않는다', (tester) async {
+      server.overrides['POST $submit'] = (_) => jsonBody(503, errorBody('SERVICE_UNAVAILABLE'));
+      await openApp(tester);
+      await tester.tap(find.text('확인'));
+      await settle(tester);
+      expect(find.textContaining('저장됐는지 알 수 없습니다'), findsOneWidget);
+      server.overrides[status] = (_) => jsonBody(200, {'legalNoticePending': false});
+      await tester.tap(find.text('다시 시도'));
+      await settle(tester);
+      expect(server.where('POST', submit), hasLength(1));
+      expect(navLabel('홈'), findsOneWidget);
+    });
+  });
+
   group('방문 조율', () {
     const path = '/api/visit-coordinations';
     final visit = {

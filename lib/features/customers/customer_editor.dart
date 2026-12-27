@@ -8,6 +8,7 @@ import '../../core/write_policy.dart';
 import '../auth/session_info.dart';
 import '../auth/session_scope.dart';
 import 'customer_api.dart';
+import 'customer_phone.dart';
 
 bool canEditCustomer(BuildContext context, [CustomerDetail? customer]) {
   final session = SessionScope.maybeOf(context);
@@ -89,13 +90,7 @@ class _CustomerEditorState extends State<CustomerEditor> {
     return match == null ? text : '${match[1]}-${match[2]}-${match[3]}';
   }
 
-  bool _validPhone(String value) {
-    final digits = value.replaceAll(RegExp(r'\D'), '');
-    return RegExp(r'^\+?[0-9()\- ]+$').hasMatch(value) &&
-        value.length <= 30 &&
-        digits.length >= 7 &&
-        digits.length <= 15;
-  }
+  bool _validPhone(String value) => customerPhoneUri(value) != null;
 
   String? _validate() {
     if (_value('name').isEmpty) return '고객 이름 또는 법인명을 입력해 주세요.';

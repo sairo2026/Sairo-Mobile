@@ -62,6 +62,7 @@ class SessionInfo {
     this.role,
     this.officeId,
     this.reconsentRequired = false,
+    this.legalNoticePending = false,
   });
 
   final int userId;
@@ -90,6 +91,7 @@ class SessionInfo {
 
   /// 개정된 약관에 다시 동의해야 업무 API를 쓸 수 있는 상태. 서버가 명시한 참·거짓만 받는다.
   final bool reconsentRequired;
+  final bool legalNoticePending;
 
   /// 업무 데이터(홈 요약·업무)를 읽을 수 있는 상태. 웹의 접근 판정과 같이 `ACTIVE`와 `PAYMENT_OVERDUE`(읽기만)만
   /// 해당하고, 약관 재동의가 필요하거나 역할을 알 수 없으면 열지 않는다.
@@ -179,6 +181,7 @@ class SessionInfo {
       role: roleCode == null ? null : OfficeRole.parse(roleCode),
       officeId: officeId,
       reconsentRequired: reconsent,
+      legalNoticePending: optBool(context, 'legalNoticePending') ?? false,
     );
   }
 }

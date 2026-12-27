@@ -231,6 +231,10 @@ class _Body extends StatelessWidget {
           InfoRow(label: '담당자', value: property.managingMemberName!),
         if (property.exclusiveAreaSqm != null)
           InfoRow(label: '전용면적', value: formatArea(property.exclusiveAreaSqm!)),
+        if (property.landAreaSqm != null)
+          InfoRow(label: '대지면적', value: formatArea(property.landAreaSqm!)),
+        if (property.grossFloorAreaSqm != null)
+          InfoRow(label: '연면적', value: formatArea(property.grossFloorAreaSqm!)),
         if (property.supplyAreaSqm != null)
           InfoRow(label: '공급면적', value: formatArea(property.supplyAreaSqm!)),
         if (moveIn != null) InfoRow(label: '입주', value: moveIn),

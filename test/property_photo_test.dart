@@ -24,6 +24,21 @@ PropertyPhoto? parse(Map<String, Object?> values) =>
     PropertyPhoto.parse({..._data, ...values}, propertyId: 2, officeId: 3);
 
 void main() {
+  test('잘못된 만료 시각은 해당 사진만 차단하고 매물과 다른 사진을 남긴다', () {
+    final detail = PropertyDetail.fromJson({
+      ...propertyDetail(),
+      'propertyId': 2,
+      'officeId': 3,
+      'photos': [
+        {..._data, 'urlExpiresAt': 'not a date'},
+        {..._data, 'urlExpiresAt': '2026-02-31T22:00:00Z'},
+        _data,
+      ],
+    });
+    expect(detail.photos[0], isNull);
+    expect(detail.photos[1], isNull);
+    expect(detail.photos[2]?.id, 42);
+  });
   test('매물과 사무소가 일치하는 임시 사진 주소만 연결한다', () {
     final detail = PropertyDetail.fromJson({
       ...propertyDetail(),

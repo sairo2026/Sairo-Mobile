@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../../core/api_error.dart';
 import '../../core/wire.dart';
 
 const propertyPhotoMaxBytes = 10 * 1024 * 1024;
@@ -31,7 +32,12 @@ class PropertyPhoto {
       return null;
     }
     final id = raw['photoId'];
-    final expires = optInstant(raw, 'urlExpiresAt');
+    final DateTime? expires;
+    try {
+      expires = optInstant(raw, 'urlExpiresAt');
+    } on ApiError {
+      return null;
+    }
     if (raw['url'] is! String) return null;
     final uri = Uri.tryParse(raw['url'] as String);
     if (id is! int ||

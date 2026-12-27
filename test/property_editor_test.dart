@@ -88,6 +88,23 @@ void main() {
     await press(tester, find.text('수정'));
   }
 
+  testWidgets('다른 사무소의 매물 상세 전체가 오면 사진과 수정 화면을 열지 않는다', (tester) async {
+    server.overrides['GET /api/properties/2'] = (_) => jsonBody(200, {
+      ...current(),
+      'officeId': 91,
+      'memo': '다른 사무소 정보',
+      'photos': [
+        {'photoId': 1, 'officeId': 91},
+      ],
+    });
+    await open(tester);
+    await press(tester, find.text('합성 매물'));
+    expect(server.where('GET', '/api/properties/2'), isNotEmpty);
+    expect(find.text('다른 사무소 정보'), findsNothing);
+    expect(find.text('매물 사진 1장'), findsNothing);
+    expect(find.text('수정'), findsNothing);
+  });
+
   testWidgets('등록 전 주소 중복을 확인하고 임시저장 응답 유실 시 원래 키와 본문만 사용한다', (tester) async {
     server.overrides['POST /api/properties/duplicate-check'] = (_) =>
         jsonBody(200, {

@@ -30,7 +30,7 @@
 
 ## 기기 빌드와 서명
 
-- 승인된 HTTPS 서버 주소를 빌드 시 `--dart-define=API_BASE_URL=...`로 지정합니다. 주소를 넣지 않은 CI 디버그 APK는 컴파일 검사에만 씁니다.
+- 승인된 HTTPS 서버 주소를 빌드 시 `--dart-define=API_BASE_URL=...`로 지정합니다. 주소를 넣지 않은 CI 디버그 APK는 컴파일 검사에만 씁니다. [Android 시험 설치 방법](docs/android-test.md)에서 비공개 설치 자료와 정식 배포 조건을 확인하세요.
 - Android 업로드 키는 저장소 밖에서 관리하고 서명 PC의 `android/key.properties`에 `storeFile`(절대 경로), `keyAlias`, `storePassword`, `keyPassword`를 설정합니다. 키 파일과 설정을 커밋하거나 CI 로그에 출력하지 않습니다. 설정 누락과 기본 디버그 키를 감지하면 릴리스 빌드가 중단됩니다.
 - 서명 PC에서 `flutter build appbundle --release`에 서버 설정을 추가합니다. 배포 전 등록된 업로드 인증서와 서명 인증서를 대조하고 실제 설치·로그인·네트워크 복귀를 확인합니다.
 - iOS는 Xcode가 있는 macOS에서 `flutter build ios --release --no-codesign`으로 컴파일을 확인한 뒤 승인된 Team·번들 ID·프로비저닝 프로파일을 대조하고 서버 설정을 넣어 `flutter build ipa --release`를 실행합니다. 서명 없는 빌드는 제출할 수 없습니다.

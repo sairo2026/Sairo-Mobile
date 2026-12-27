@@ -1,8 +1,22 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Only the signing workstation has this ignored file. CI never needs a release key.
+val signingFile = rootProject.file("key.properties")
+val releaseKeys = Properties().apply {
+    if (signingFile.isFile) signingFile.inputStream().use { load(it) }
+}
+val keyFields = listOf("storeFile", "keyAlias", "storePassword", "keyPassword")
+val hasReleaseKey = keyFields.all { !releaseKeys.getProperty(it).isNullOrBlank() }
+val signingStore = releaseKeys.getProperty("storeFile")?.let { rootProject.file(it) }
+val releaseReady = hasReleaseKey && signingStore?.isFile == true &&
+    !signingStore?.name.equals("debug.keystore", ignoreCase = true) &&
+    !releaseKeys.getProperty("keyAlias").equals("androiddebugkey", ignoreCase = true)
 
 android {
     namespace = "agency.sairo.sairo_mobile"
@@ -29,12 +43,29 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (releaseReady) {
+            create("production") {
+                storeFile = signingStore
+                storePassword = releaseKeys.getProperty("storePassword")
+                keyAlias = releaseKeys.getProperty("keyAlias")
+                keyPassword = releaseKeys.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (releaseReady) signingConfig = signingConfigs.getByName("production")
         }
+    }
+}
+
+// Fail before release packaging instead of producing a debug-signed release.
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    val ready = releaseReady
+    doFirst {
+        check(ready) { "Release signing is unavailable. Check android/key.properties and the upload key." }
     }
 }
 

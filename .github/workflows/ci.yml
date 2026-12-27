@@ -11,7 +11,7 @@ permissions:
 jobs:
   analyze-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4 # v2
@@ -21,3 +21,13 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      - name: Compile Android debug APK
+        run: flutter build apk --debug --no-pub
+      - name: Verify unsigned release is blocked
+        working-directory: android
+        run: |
+          if bash gradlew :app:preReleaseBuild --console=plain > "$RUNNER_TEMP/signing-check.log" 2>&1; then
+            echo "Release task unexpectedly accepted missing signing configuration."
+            exit 1
+          fi
+          grep -q 'Release signing is unavailable' "$RUNNER_TEMP/signing-check.log"

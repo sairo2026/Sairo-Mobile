@@ -18,7 +18,7 @@
 
 ## 상태
 
-- 2026-12-26 저장소 생성(빈 저장소). 앱 프로젝트는 아직 만들지 않았습니다.
+- 2026-12-27 이메일 로그인, 세션 복귀, 홈과 업무·고객·매물 조회가 들어 있습니다. Android·iOS 스토어 출시는 검증되지 않았습니다.
 - 기준 문서(회사 문서 저장소 `Sairo-docs`, 비공개): 결정로그 SD-113(모바일 앱 방향), SD-129(저장소 분리 원칙), 최종통합본 D01.
 
 ## 서버 API 계층
@@ -27,3 +27,10 @@
 - `lib/core/api_error.dart`: 서버 오류 본문 읽기, 쓰기 오류의 저장 여부 분류
 - `lib/core/write_policy.dart`: `Idempotency-Key`와 자동 재시도 허용 범위
 - `docs/api-contract.md`: 서버 API 연동 계약과 열린 질문
+
+## 기기 빌드와 서명
+
+- 승인된 HTTPS 서버 주소를 빌드 시 `--dart-define=API_BASE_URL=...`로 지정합니다. 주소를 넣지 않은 CI 디버그 APK는 컴파일 검사에만 씁니다.
+- Android 업로드 키는 저장소 밖에서 관리하고 서명 PC의 `android/key.properties`에 `storeFile`(절대 경로), `keyAlias`, `storePassword`, `keyPassword`를 설정합니다. 키 파일과 설정을 커밋하거나 CI 로그에 출력하지 않습니다. 설정 누락과 기본 디버그 키를 감지하면 릴리스 빌드가 중단됩니다.
+- 서명 PC에서 `flutter build appbundle --release`에 서버 설정을 추가합니다. 배포 전 등록된 업로드 인증서와 서명 인증서를 대조하고 실제 설치·로그인·네트워크 복귀를 확인합니다.
+- iOS는 Xcode가 있는 macOS에서 `flutter build ios --release --no-codesign`으로 컴파일을 확인한 뒤 승인된 Team·번들 ID·프로비저닝 프로파일을 대조하고 서버 설정을 넣어 `flutter build ipa --release`를 실행합니다. 서명 없는 빌드는 제출할 수 없습니다.

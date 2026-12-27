@@ -11,8 +11,9 @@ import '../customers/customer_api.dart';
 import '../customers/customer_detail_screen.dart';
 import 'property_api.dart';
 import 'property_editor.dart';
+import 'property_gallery.dart';
 
-/// 매물 상세. 사진·사용자 정의 항목·방문·계약은 이번 화면에서 보이지 않는다.
+/// 매물 상세. 사용자 정의 항목·방문·계약은 이번 화면에서 보이지 않는다.
 class PropertyDetailScreen extends StatefulWidget {
   const PropertyDetailScreen({
     super.key,
@@ -121,6 +122,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
                 onRefresh: _state.load,
                 child: _Body(
                   property: property,
+                  refresh: _state.load,
                   openCustomer: _state.loading ? null : _openCustomer,
                 ),
               );
@@ -142,7 +144,12 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.property, required this.openCustomer});
+  const _Body({
+    required this.property,
+    required this.openCustomer,
+    required this.refresh,
+  });
+  final Future<void> Function() refresh;
 
   final ValueChanged<int>? openCustomer;
 
@@ -277,6 +284,14 @@ class _Body extends StatelessWidget {
           ),
           for (final party in property.parties) _partyCard(party),
         ],
+        if (property.photos.isNotEmpty &&
+            property.officeId != null &&
+            SessionScope.maybeOf(context)?.identityKnown == true)
+          PropertyGallery(
+            key: ObjectKey(property),
+            photos: property.photos,
+            refresh: refresh,
+          ),
         if (property.description != null) ...[
           const SizedBox(height: 16),
           const Text('설명', style: TextStyle(color: SairoColors.ink2)),

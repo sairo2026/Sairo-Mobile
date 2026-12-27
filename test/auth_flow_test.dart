@@ -401,7 +401,7 @@ void main() {
 
   testWidgets('접근 상태가 업무 가능이 아니면 상태 안내를 함께 보인다', (tester) async {
     server.context = {
-      'accessCondition': 'OFFICE_UNDER_REVIEW',
+      'reconsentRequired': false, 'accessCondition': 'OFFICE_UNDER_REVIEW',
       'officeName': null,
       'roleGroup': null,
     };

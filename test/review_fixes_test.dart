@@ -540,7 +540,7 @@ void main() {
       for (final entry in bad.entries) {
         expect(
           () => SessionInfo.fromResponses({
-            'accessCondition': 'PAYMENT_OVERDUE',
+            'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
             'returnPeriodEndsAt': entry.value,
           }, me),
           throwsA(isA<ApiError>().having((e) => e.isContractError, 'contract', true)),
@@ -563,13 +563,13 @@ void main() {
       };
       for (final entry in good.entries) {
         final info = SessionInfo.fromResponses({
-          'accessCondition': 'PAYMENT_OVERDUE',
+          'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
           'returnPeriodEndsAt': entry.key,
         }, me);
         expect(info.returnPeriodEndsAt, entry.value, reason: entry.key);
       }
       final leap = SessionInfo.fromResponses({
-        'accessCondition': 'PAYMENT_OVERDUE',
+        'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
         'returnPeriodEndsAt': '2028-02-29T00:30:00+09:00',
       }, me);
       expect(formatKstDateTime(leap.returnPeriodEndsAt!), '2028년 2월 29일 00:30');
@@ -578,8 +578,8 @@ void main() {
     test('returnPeriodEndsAt 키가 없거나 null일 때만 반환 기간이 아니다', () {
       const me = {'userId': 1, 'displayName': '김하나'};
       for (final context in [
-        {'accessCondition': 'PAYMENT_OVERDUE'},
-        {'accessCondition': 'PAYMENT_OVERDUE', 'returnPeriodEndsAt': null},
+        {'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE'},
+        {'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE', 'returnPeriodEndsAt': null},
       ]) {
         final info = SessionInfo.fromResponses(context, me);
         expect(info.returnPeriodEndsAt, isNull);
@@ -587,7 +587,7 @@ void main() {
       }
       expect(
         SessionInfo.fromResponses({
-          'accessCondition': 'PAYMENT_OVERDUE',
+          'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
           'returnPeriodEndsAt': '2027-01-25T15:30:00Z',
         }, me).returnPeriodEndsAt,
         DateTime.utc(2027, 1, 25, 15, 30),
@@ -600,7 +600,7 @@ void main() {
     test('서버가 실제로 내리는 상태·roleGroup 조합을 서버 응답 모양 그대로 읽어 안내한다', () {
       const me = {'userId': 1, 'displayName': '김하나'};
       Map<String, Object?> ctx(String condition, String? group, {Map<String, Object?> more = const {}}) => {
-            'accessCondition': condition,
+            'reconsentRequired': false, 'accessCondition': condition,
             'officeId': group == null ? null : 3,
             'officeName': group == null ? null : '가나다 공인중개사사무소',
             'role': group == null ? null : (group == 'OWNER' ? 'OWNER' : 'AGENT'),
@@ -638,7 +638,7 @@ void main() {
     test('세션 응답의 returnPeriodEndsAt·사유 필드를 읽는다', () {
       const me = {'userId': 1, 'displayName': '김하나'};
       final withEnd = SessionInfo.fromResponses({
-        'accessCondition': 'PAYMENT_OVERDUE',
+        'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
         'roleGroup': 'OWNER',
         'returnPeriodEndsAt': '2027-01-26T09:30:00+09:00',
       }, me);
@@ -646,7 +646,7 @@ void main() {
       expect(formatKstDateTime(withEnd.returnPeriodEndsAt!), '2027년 1월 26일 09:30');
 
       final without = SessionInfo.fromResponses({
-        'accessCondition': 'PAYMENT_OVERDUE',
+        'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
         'returnPeriodEndsAt': null,
         'restrictionReason': 'REVOKED',
         'removalReason': 'RESIGNED',
@@ -659,7 +659,7 @@ void main() {
 
     testWidgets('로그인 뒤 홈: 구독 종료 후 반환 기간 계정은 미납이 아니라 반환 기간으로 안내한다', (tester) async {
       server.context = {
-        'accessCondition': 'PAYMENT_OVERDUE',
+        'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
         'officeName': '가나다 공인중개사사무소',
         'roleGroup': 'OWNER',
         'returnPeriodEndsAt': '2027-01-26T09:30:00+09:00',
@@ -675,7 +675,7 @@ void main() {
 
     testWidgets('로그인 뒤 홈: 반환 기간이 아닌 PAYMENT_OVERDUE는 미납 안내다', (tester) async {
       server.context = {
-        'accessCondition': 'PAYMENT_OVERDUE',
+        'reconsentRequired': false, 'accessCondition': 'PAYMENT_OVERDUE',
         'officeName': '가나다 공인중개사사무소',
         'roleGroup': 'STAFF',
       };
@@ -700,7 +700,7 @@ void main() {
 
     testWidgets('ACTIVE여도 역할을 알 수 없으면 업무 화면을 열지 않고 사실대로 안내한다', (tester) async {
       server.context = {
-        'accessCondition': 'ACTIVE',
+        'reconsentRequired': false, 'accessCondition': 'ACTIVE',
         'officeId': 3,
         'officeName': '가나다 공인중개사사무소',
         'role': 'SOMETHING_NEW',

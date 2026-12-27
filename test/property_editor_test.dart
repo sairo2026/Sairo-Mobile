@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart' show ResponseBody;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sairo_mobile/app/app.dart';
@@ -233,5 +236,67 @@ void main() {
   test('응답에서 빠진 필드를 명시적 삭제 확인으로 간주하지 않는다', () {
     expect(matchesPropertyChanges({}, {'memo': null}), isFalse);
     expect(matchesPropertyChanges({'memo': null}, {'memo': null}), isTrue);
+  });
+  testWidgets('호실 필터를 바꾸면 선택해 둔 면적과 늦게 도착한 이전 호실 응답을 폐기한다', (tester) async {
+    server.overrides['GET /api/public/launch-availability'] = (_) =>
+        jsonBody(200, {'buildingLookupAvailable': true});
+    const path = 'POST /api/addresses/buildings';
+    ResponseBody rows(List<Object?> items) => jsonBody(200, {
+      'source': 'OFFICIAL',
+      'available': true,
+      'status': 'OK',
+      'items': items,
+      'complete': true,
+    });
+    server.overrides['$path/search'] = (_) => rows([
+      {'buildingKey': '1234567890123456789012345', 'roadAddress': '가상로 10'},
+    ]);
+    server.overrides['$path/register'] = (_) => rows([
+      {'dongName': '가동', 'roadAddress': '가상로 10'},
+    ]);
+    const unit = {'dongName': '가동', 'unitName': '101호'};
+    server.overrides['$path/units'] = (_) => rows([
+      unit,
+      {'dongName': '가동', 'unitName': '202호'},
+    ]);
+    ResponseBody result() => rows([
+      {
+        ...unit,
+        'exclusiveArea': {'sqm': 84.12},
+      },
+    ]);
+    server.overrides['$path/unit-area'] = (_) => result();
+    await open(tester);
+    await press(tester, find.text('매물 등록'));
+    await press(tester, find.text('건물·면적 조회'));
+    await tester.enterText(find.byType(TextField).first, '가상로');
+    await tester.pump(const Duration(milliseconds: 420));
+    await tester.pumpAndSettle();
+    await press(tester, find.text('가상로 10'));
+    await press(tester, find.text('가동 · 가상로 10'));
+    await press(tester, find.text('가동 · 101호'));
+    await press(tester, find.textContaining('84.12㎡'));
+    await tester.enterText(find.byType(TextField).last, '202');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('84.12㎡'), findsNothing);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '선택한 값만 입력'))
+          .onPressed,
+      isNull,
+    );
+    await tester.enterText(find.byType(TextField).last, '101');
+    await tester.pumpAndSettle();
+    final pending = Completer<ResponseBody>();
+    server.overrides['$path/unit-area'] = (_) => pending.future;
+    await tester.ensureVisible(find.text('가동 · 101호'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('가동 · 101호'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).last, '202');
+    pending.complete(result());
+    await tester.pumpAndSettle();
+    expect(find.textContaining('84.12㎡'), findsNothing);
+    expect(find.text('가동 · 202호'), findsOneWidget);
   });
 }

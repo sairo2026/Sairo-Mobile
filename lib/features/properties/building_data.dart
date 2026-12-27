@@ -133,3 +133,34 @@ Map<String, BuildingValue> buildingPreview(
   }
   return fields;
 }
+
+List<String> buildingAreaNotes(
+  Json? ledger,
+  Json? area,
+  Map<String, BuildingValue> proposed,
+) {
+  final notes = <String>[];
+  for (final entry in _areas.entries) {
+    if (proposed.containsKey(entry.key)) {
+      continue;
+    }
+    final source =
+        entry.key == 'exclusiveAreaSqm' || entry.key == 'supplyAreaSqm'
+        ? area
+        : ledger;
+    if (source == null) {
+      continue;
+    }
+    final field = source[entry.value];
+    final label = buildingFields[entry.key];
+    final value = field is Json ? field['sqm'] : null;
+    if (field is Json && field['reasonCode'] == 'AMBIGUOUS') {
+      notes.add('$label · 공식 자료가 여러 건입니다. 확인 후 직접 입력해 주세요.');
+    } else if (value is num && value > 0 && value.isFinite) {
+      notes.add('$label · 공식값 $value㎡. 저장 범위와 소수 둘째 자리까지 확인하여 직접 입력해 주세요.');
+    } else {
+      notes.add('$label · 제공된 면적이 없습니다. 직접 입력해 주세요.');
+    }
+  }
+  return notes;
+}

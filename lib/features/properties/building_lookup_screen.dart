@@ -28,6 +28,8 @@ class _BuildingLookupState extends State<BuildingLookupScreen> {
   final _filter = TextEditingController();
   Timer? _timer;
   CancelToken? _request;
+  String? _requestPath;
+  Json? _areaMatch;
   int _page = 0;
   bool _more = false;
   String? _hint;
@@ -113,6 +115,8 @@ class _BuildingLookupState extends State<BuildingLookupScreen> {
     final token = CancelToken();
     setState(() {
       _request = token;
+      _requestPath = path;
+      _areaMatch = null;
       _hint = null;
       _approved.clear();
     });
@@ -213,6 +217,7 @@ class _BuildingLookupState extends State<BuildingLookupScreen> {
       (data) {
         final area = confirmUnit(item, data, _ledger);
         _preview = buildingPreview(building, _ledger, area);
+        _areaMatch = area;
       },
     );
   }
@@ -277,7 +282,16 @@ class _BuildingLookupState extends State<BuildingLookupScreen> {
               if (_units)
                 TextField(
                   controller: _filter,
-                  onChanged: (_) => setState(() {}),
+                  onChanged: (_) => setState(() {
+                    if (_requestPath == 'unit-area') {
+                      _request?.cancel();
+                      _request = null;
+                      _hint = null;
+                    }
+                    _approved.clear();
+                    _areaMatch = null;
+                    _preview = buildingPreview(building, _ledger, null);
+                  }),
                   autocorrect: false,
                   enableSuggestions: false,
                   enableIMEPersonalizedLearning: false,
@@ -288,6 +302,12 @@ class _BuildingLookupState extends State<BuildingLookupScreen> {
               const Text(
                 '공식 자료에서 반영할 값만 선택하세요. 나머지 기존 값이 선택한 매물과 맞는지 확인해 주세요.',
               ),
+              for (final note in buildingAreaNotes(
+                _ledger,
+                _areaMatch,
+                _preview,
+              ))
+                Text(note),
               for (final field in _preview.entries)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,

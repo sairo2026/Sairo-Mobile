@@ -86,4 +86,20 @@ void main() {
     expect(proposed['landAreaSqm']!.value, '150.00');
     expect(proposed['addressDetail']!.value, '가동 101호');
   });
+
+  test('공식 정밀값을 임의 반올림하지 않고 수동 검수와 모호성 사유를 표시한다', () {
+    final exact = {
+      ...area,
+      'exclusiveArea': {'sqm': 84.1234},
+    };
+    final values = buildingPreview(building, ledger, exact);
+    expect(values.containsKey('exclusiveAreaSqm'), isFalse);
+    final notes = buildingAreaNotes(ledger, exact, values).join(' ');
+    expect(notes, contains('84.1234㎡'));
+    expect(notes, contains('여러 건'));
+    expect(
+      buildingAreaNotes(ledger, null, buildingPreview(building, ledger, null)),
+      isEmpty,
+    );
+  });
 }

@@ -21,7 +21,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
   bool _needsReadback = false;
   String? _notice;
 
-  late final PagedList<InboxNotification> _list = PagedList(
+  late PagedList<InboxNotification>? _list = PagedList(
     fetch: (token, cancel) => widget.repository.list(
       page: token == null ? 0 : int.parse(token),
       unreadOnly: _unreadOnly,
@@ -33,24 +33,26 @@ class _NotificationScreenState extends State<NotificationScreen> {
   @override
   void initState() {
     super.initState();
-    _list.reload();
+    _list?.reload();
   }
 
   @override
   void dispose() {
-    _list.dispose();
+    _list?.dispose();
     super.dispose();
   }
 
   void _filter(bool next) {
     if (_saving || next == _unreadOnly) return;
     setState(() => _unreadOnly = next);
-    _list.reload();
+    _list?.reload();
   }
 
   Future<void> _readback() async {
-    await _list.reload();
-    if (!mounted || _list.error != null) return;
+    final list = _list;
+    if (list == null) return;
+    await list.reload();
+    if (!mounted || list != _list || list.error != null) return;
     setState(() {
       _needsReadback = false;
       _notice = null;
@@ -59,7 +61,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
   Future<void> _markRead(int? id) async {
     final session = SessionScope.maybeOf(context);
-    if (_saving ||
+    final list = _list;
+    if (list == null ||
+        _saving ||
         _needsReadback ||
         session == null ||
         !session.canViewBusinessData ||
@@ -74,7 +78,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
       await widget.repository.markRead(id);
       if (!mounted) return;
       await _readback();
-      if (mounted && _list.error != null) {
+      if (mounted && list.error != null) {
         setState(() {
           _needsReadback = true;
           _notice = '읽음 처리 결과를 목록에서 확인하지 못했습니다.';
@@ -84,6 +88,14 @@ class _NotificationScreenState extends State<NotificationScreen> {
       return;
     } on ApiError catch (error) {
       if (!mounted) return;
+      if (error.statusCode == 403) {
+        setState(() {
+          _list = null;
+          _notice = null;
+        });
+        list.dispose();
+        return;
+      }
       setState(() {
         _needsReadback =
             error.isNetworkError ||
@@ -102,7 +114,8 @@ class _NotificationScreenState extends State<NotificationScreen> {
   @override
   Widget build(BuildContext context) {
     final session = SessionScope.maybeOf(context);
-    if (session == null || !session.canViewBusinessData) {
+    final list = _list;
+    if (list == null || session == null || !session.canViewBusinessData) {
       return const NoAccessScreen(title: '알림함');
     }
     final canMark = !session.isReadOnlyOffice && !_saving && !_needsReadback;
@@ -128,9 +141,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
                     onSelected: (_) => _filter(true),
                   ),
                   ListenableBuilder(
-                    listenable: _list,
+                    listenable: list,
                     builder: (context, _) => TextButton(
-                      onPressed: canMark && _list.items.isNotEmpty
+                      onPressed: canMark && list.items.isNotEmpty
                           ? () => _markRead(null)
                           : null,
                       child: const Text('모두 읽음'),
@@ -158,7 +171,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
               ),
             Expanded(
               child: PagedListBody<InboxNotification>(
-                list: _list,
+                list: list,
                 emptyTitle: _unreadOnly ? '새 알림이 없습니다.' : '받은 알림이 없습니다.',
                 emptyBody: '새로 받은 알림은 여기에 표시됩니다.',
                 itemBuilder: (context, item) => Card(

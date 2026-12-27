@@ -1,7 +1,11 @@
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sairo_mobile/core/api_error.dart';
+import 'package:sairo_mobile/features/auth/session_info.dart';
+import 'package:sairo_mobile/features/auth/session_scope.dart';
 import 'package:sairo_mobile/features/notifications/notification_api.dart';
+import 'package:sairo_mobile/features/notifications/notification_screen.dart';
 
 import 'support/fake_server.dart';
 
@@ -78,5 +82,49 @@ void main() {
     await repository.markRead(null);
     expect(server.where('POST', '/api/notifications/7/read'), hasLength(1));
     expect(server.where('POST', '/api/notifications/read-all'), hasLength(1));
+  });
+  testWidgets('읽음 처리가 권한 오류면 화면의 알림 내용을 비우고 다시 읽을 수 없다', (tester) async {
+    final server = FakeSairoServer()
+      ..overrides['GET /api/notifications'] = (_) =>
+          jsonBody(200, {
+              'page': 0,
+              'size': 25,
+              'totalElements': 1,
+              'items': [fixture],
+            })
+            ..overrides['POST /api/notifications/7/read'] = (_) =>
+                jsonBody(403, errorBody('FORBIDDEN'));
+    final client = clientFor(server);
+    final session = ValueNotifier(
+      SessionInfo.fromResponses(
+        {
+          'accessCondition': 'ACTIVE',
+          'officeId': 3,
+          'reconsentRequired': false,
+          'role': 'OWNER',
+          'roleGroup': 'OWNER',
+        },
+        {'userId': 7, 'displayName': '합성 계정'},
+      ),
+    );
+    addTearDown(session.dispose);
+    addTearDown(client.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SessionScope(
+          session: session,
+          child: NotificationScreen(repository: NotificationRepository(client)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('합성 알림'), findsOneWidget);
+
+    await tester.tap(find.text('읽음', findRichText: true));
+    await tester.pumpAndSettle();
+
+    expect(find.text('합성 알림'), findsNothing);
+    expect(find.text('모두 읽음'), findsNothing);
+    expect(find.text('권한이 없습니다'), findsOneWidget);
   });
 }

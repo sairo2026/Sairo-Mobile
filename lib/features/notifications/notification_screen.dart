@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/api_client.dart';
 import '../../core/api_error.dart';
 import '../../core/format.dart';
 import '../../core/paged_list.dart';

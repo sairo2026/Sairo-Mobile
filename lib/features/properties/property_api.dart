@@ -1,4 +1,4 @@
-import 'package:dio/dio.dart' show CancelToken,FormData;
+import 'package:dio/dio.dart' show CancelToken, FormData;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../../core/api_client.dart';
@@ -496,19 +496,31 @@ class PropertyRepository {
       row['deletedAt'] == null &&
       matchesPropertyChanges(row, patch);
 
-  Future<int> uploadPhoto(PropertyDetail property, FormData body, CancelToken cancel) async {
-    if(property.archived || property.officeId==null || property.photos.length>=20){
+  Future<int> uploadPhoto(
+    PropertyDetail property,
+    FormData body,
+    CancelToken cancel,
+  ) async {
+    if (property.archived ||
+        property.officeId == null ||
+        property.photos.length >= 20) {
       throw ApiError.contract();
     }
-    final result=await _client.send(
+    final result = await _client.send(
       'POST',
       '/api/properties/${property.propertyId}/photos',
-      data:body,
-      requireXsrf:true,
-      cancelToken:cancel,
+      data: body,
+      requireXsrf: true,
+      cancelToken: cancel,
     );
-    final photo=PropertyPhoto.parse(result.data,propertyId:property.propertyId,officeId:property.officeId);
-    if(result.statusCode!=201 || photo==null || property.photos.any((item)=>item?.id==photo.id)){
+    final photo = PropertyPhoto.parse(
+      result.data,
+      propertyId: property.propertyId,
+      officeId: property.officeId,
+    );
+    if (result.statusCode != 201 ||
+        photo == null ||
+        property.photos.any((item) => item?.id == photo.id)) {
       throw ApiError.contract();
     }
     return photo.id;

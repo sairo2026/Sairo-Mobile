@@ -1,4 +1,4 @@
-import 'package:dio/dio.dart' show CancelToken;
+import 'package:dio/dio.dart' show CancelToken, FormData;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
@@ -23,11 +23,13 @@ class PropertyDetailScreen extends StatefulWidget {
     required this.propertyId,
     required this.repository,
     required this.customers,
+    this.pickPhoto = choosePropertyPhoto,
   });
 
   final int propertyId;
   final PropertyRepository repository;
   final CustomerRepository customers;
+  final Future<FormData?> Function() pickPhoto;
 
   @override
   State<PropertyDetailScreen> createState() => _PropertyDetailScreenState();
@@ -39,56 +41,80 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
         widget.repository.detail(widget.propertyId, cancel),
   );
 
-  bool _addingPhoto=false;
-  bool _confirmPhotos=false;
+  bool _addingPhoto = false;
+  PropertyDetail? _unconfirmedBefore;
   String? _photoMessage;
   CancelToken? _uploadToken;
 
-  Future<void> _addPhoto(PropertyDetail current)async{
-    final session=SessionScope.maybeOf(context);
-    if(_addingPhoto || _confirmPhotos || session==null || _state.loading || !canEditProperty(context,current))return;
-    setState((){
-      _addingPhoto=true;
-      _photoMessage=null;
+  Future<void> _addPhoto(PropertyDetail current) async {
+    final session = SessionScope.maybeOf(context);
+    if (_addingPhoto ||
+        _unconfirmedBefore != null ||
+        session == null ||
+        _state.loading ||
+        !canEditProperty(context, current)) {
+      return;
+    }
+    setState(() {
+      _addingPhoto = true;
+      _photoMessage = null;
     });
-    var sent=false;
-    try{
-      final file=await choosePropertyPhoto();
-      if(!mounted||file==null || ModalRoute.of(context)?.isCurrent!=true)return;
-      final confirmed=await showDialog<bool>(
-        context:context, builder:(dialog)=>AlertDialog(
-          title:const Text('선택한 사진을 등록할까요?'),
-          content:const Text('사진에 얼굴, 연락처, 신분증 등 불필요한 개인정보가 없는지 확인해 주세요.'),
-          actions:[
-            TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('취소')),
-            FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('사진 등록')),
+    var sent = false;
+    try {
+      final file = await widget.pickPhoto();
+      if (!mounted ||
+          file == null ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('선택한 사진을 등록할까요?'),
+          content: const Text('사진에 얼굴, 연락처, 신분증 등 불필요한 개인정보가 없는지 확인해 주세요.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('취소'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('사진 등록'),
+            ),
           ],
         ),
       );
-      if(!mounted||confirmed!=true)return;
-      final now=SessionScope.maybeOf(context);
-      if(now==null || !now.continuesAccessOf(session) || !canEditProperty(context,current) ||
-        current!=_state.value || _state.loading || _state.error!=null || ModalRoute.of(context)?.isCurrent!=true){
-        _photoMessage='매물 또는 권한이 변경됐습니다. 다시 조회하고 선택해 주세요.';
+      if (!mounted || confirmed != true) return;
+      final now = SessionScope.maybeOf(context);
+      if (now == null ||
+          !now.continuesAccessOf(session) ||
+          !canEditProperty(context, current) ||
+          current != _state.value ||
+          _state.loading ||
+          _state.error != null ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        _photoMessage = '매물 또는 권한이 변경됐습니다. 다시 조회하고 선택해 주세요.';
         return;
       }
-      final token=_uploadToken=CancelToken();
-      sent=true;
-      await widget.repository.uploadPhoto(current,file,token);
-      _photoMessage='사진을 등록했습니다.';
-    }catch(error){
-      if(!mounted)return;
-      if(!sent){
-        _photoMessage='사진을 열 수 없습니다. 10MB 이하의 JPG, PNG, WebP 파일을 선택해 주세요.';
-      }else if(error is ApiError && !error.isWriteOutcomeUnknown){
-        _photoMessage=describeWriteError(error).message;
-      }else{
-        _confirmPhotos=true;
-        _photoMessage='등록 결과를 확인하지 못했습니다. 사진 목록을 확인하기 전에는 다시 등록하지 마세요.';
+      final token = _uploadToken = CancelToken();
+      sent = true;
+      await widget.repository.uploadPhoto(current, file, token);
+      _photoMessage = '사진을 등록했습니다.';
+    } catch (error) {
+      if (!mounted) return;
+      if (!sent) {
+        _photoMessage = '사진을 열 수 없습니다. 10MB 이하의 JPG, PNG, WebP 파일을 선택해 주세요.';
+      } else if (error is ApiError && !error.isWriteOutcomeUnknown) {
+        _photoMessage = describeWriteError(error).message;
+      } else {
+        _unconfirmedBefore = current;
+        _photoMessage = '등록 결과를 확인하지 못했습니다. 사진 목록을 확인하기 전에는 다시 등록하지 마세요.';
       }
-    }finally{
-      if(mounted&&sent){await _state.load();}
-      if(mounted)setState(()=>_addingPhoto=false);
+    } finally {
+      if (mounted && sent) {
+        await _state.load();
+      }
+      if (mounted) setState(() => _addingPhoto = false);
     }
   }
 
@@ -124,96 +150,121 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
     if (lacksPropertyAndCustomerAccess(context)) {
       return const NoAccessScreen(title: '매물 상세');
     }
-    return PopScope(canPop:!_addingPhoto,child:Scaffold(
-      appBar: AppBar(
-        title: const Text('매물 상세'),
-        actions: [
-          ListenableBuilder(
-            listenable: _state,
-            builder: (context, _) {
-              final item = _state.value;
-              final session = SessionScope.maybeOf(context);
-              if (session == null ||
-                  item == null ||
-                  _state.loading ||
-                  _state.error != null ||
-                  _addingPhoto ||
-                  !canEditProperty(context, item)) {
-                return const SizedBox.shrink();
-              }
-              return TextButton(
-                onPressed: () async {
-                  await Navigator.of(context).push<int>(
-                    MaterialPageRoute<int>(
-                      builder: (_) => PropertyEditor(
-                        session: session,
-                        repository: widget.repository,
-                        customers: widget.customers,
-                        property: item,
+    return PopScope(
+      canPop: !_addingPhoto,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('매물 상세'),
+          actions: [
+            ListenableBuilder(
+              listenable: _state,
+              builder: (context, _) {
+                final item = _state.value;
+                final session = SessionScope.maybeOf(context);
+                if (session == null ||
+                    item == null ||
+                    _state.loading ||
+                    _state.error != null ||
+                    _addingPhoto ||
+                    !canEditProperty(context, item)) {
+                  return const SizedBox.shrink();
+                }
+                return TextButton(
+                  onPressed: () async {
+                    await Navigator.of(context).push<int>(
+                      MaterialPageRoute<int>(
+                        builder: (_) => PropertyEditor(
+                          session: session,
+                          repository: widget.repository,
+                          customers: widget.customers,
+                          property: item,
+                        ),
                       ),
+                    );
+                    if (mounted &&
+                        !lacksPropertyAndCustomerAccess(this.context)) {
+                      await _state.load();
+                    }
+                  },
+                  child: const Text('수정'),
+                );
+              },
+            ),
+          ],
+        ),
+        body: AbsorbPointer(
+          absorbing: _addingPhoto,
+          child: SafeArea(
+            child: ListenableBuilder(
+              listenable: _state,
+              builder: (context, _) {
+                final property = _state.value;
+                final error = _state.error;
+                if (property != null && error == null) {
+                  if (property.officeId != null &&
+                      property.officeId !=
+                          SessionScope.maybeOf(context)?.officeId) {
+                    return const NoAccessScreen(title: '매물 상세');
+                  }
+                  return RefreshIndicator(
+                    onRefresh: _state.load,
+                    child: _Body(
+                      property: property,
+                      upload: canEditProperty(context, property)
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (_photoMessage != null) Text(_photoMessage!),
+                                if (_addingPhoto)
+                                  const Text('사진을 선택하거나 등록하는 중입니다.')
+                                else if (_unconfirmedBefore != null)
+                                  TextButton(
+                                    onPressed:
+                                        _state.loading ||
+                                            _state.error != null ||
+                                            identical(
+                                              _unconfirmedBefore,
+                                              _state.value,
+                                            )
+                                        ? null
+                                        : () => setState(() {
+                                            _unconfirmedBefore = null;
+                                            _photoMessage = null;
+                                          }),
+                                    child: const Text('사진 목록을 확인했습니다'),
+                                  )
+                                else if (property.photos.length < 20)
+                                  OutlinedButton(
+                                    onPressed: _state.loading
+                                        ? null
+                                        : () => _addPhoto(property),
+                                    child: const Text('사진 추가'),
+                                  )
+                                else
+                                  const Text('사진은 20장까지 등록할 수 있습니다.'),
+                              ],
+                            )
+                          : null,
+                      refresh: _state.load,
+                      openCustomer: _state.loading ? null : _openCustomer,
                     ),
                   );
-                  if (mounted &&
-                      !lacksPropertyAndCustomerAccess(this.context)) {
-                    await _state.load();
-                  }
-                },
-                child: const Text('수정'),
-              );
-            },
+                }
+                if (error != null) {
+                  return ErrorView(
+                    error: error,
+                    onRetry: classifyError(error) == ErrorKind.forbidden
+                        ? null
+                        : _state.load,
+                  );
+                }
+                return const LoadingView();
+              },
+            ),
           ),
-        ],
-      ),
-      body: AbsorbPointer(absorbing:_addingPhoto,child:SafeArea(
-        child: ListenableBuilder(
-          listenable: _state,
-          builder: (context, _) {
-            final property = _state.value;
-            final error = _state.error;
-            if (property != null && error == null) {
-              if (property.officeId != null &&
-                  property.officeId !=
-                      SessionScope.maybeOf(context)?.officeId) {
-                return const NoAccessScreen(title: '매물 상세');
-              }
-              return RefreshIndicator(
-                onRefresh: _state.load,
-                child: _Body(
-                  property: property,
-                  upload:canEditProperty(context,property) ? Column(
-                    crossAxisAlignment:CrossAxisAlignment.start,
-                    children:[
-                        if(_photoMessage!=null)Text(_photoMessage!),
-                        if(_addingPhoto)const LinearProgressIndicator()
-                        else if(_confirmPhotos)TextButton(
-                           onPressed:_state.loading?null:()=>setState((){_confirmPhotos=false;_photoMessage=null;}),
-                           child:const Text('사진 목록을 확인했습니다'),
-                        )
-                        else if(property.photos.length<20)OutlinedButton(
-                          onPressed:_state.loading?null:()=>_addPhoto(property),
-                          child:const Text('사진 추가'),
-                        )
-                        else const Text('사진은 20장까지 등록할 수 있습니다.'),
-                    ],
-                  ):null,
-                  refresh: _state.load,
-                  openCustomer: _state.loading ? null : _openCustomer,
-                ),
-              );
-            }
-            if (error != null) {
-              return ErrorView(
-                error: error,
-                onRetry: classifyError(error) == ErrorKind.forbidden
-                    ? null
-                    : _state.load,
-              );
-            }
-            return const LoadingView();
-          },
         ),
-      )),
-    ));
+      ),
+    );
   }
 }
 
@@ -368,7 +419,7 @@ class _Body extends StatelessWidget {
             photos: property.photos,
             refresh: refresh,
           ),
-        if (upload!=null)upload!,
+        ?upload,
         if (property.description != null) ...[
           const SizedBox(height: 16),
           const Text('설명', style: TextStyle(color: SairoColors.ink2)),

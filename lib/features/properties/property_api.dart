@@ -275,6 +275,8 @@ Json editableProperty(PropertyDetail? property) => {
   'memo': property?.memo,
 };
 
+typedef AddressCandidate = ({String road, String? jibun});
+
 class PropertyRepository {
   const PropertyRepository(this._client);
 
@@ -300,6 +302,38 @@ class PropertyRepository {
       cancelToken: cancel,
     );
     return parsePropertySlice(response.data);
+  }
+
+  Future<List<AddressCandidate>> searchAddresses(
+    String query,
+    CancelToken token,
+  ) async {
+    final response = await _client.send(
+      'POST',
+      '/api/addresses/search',
+      data: {'query': query},
+      cancelToken: token,
+      requireXsrf: true,
+    );
+    final row = asObject(response.data);
+    if (!reqBool(row, 'available')) {
+      throw const ApiError(
+        statusCode: 503,
+        code: 'ADDRESS_UNAVAILABLE',
+        message: '',
+      );
+    }
+    final items = reqList(row, 'items', (raw) {
+      final item = asObject(raw);
+      final road = reqText(item, 'roadAddress');
+      final jibun = optString(item, 'jibunAddress');
+      if (road.length > 300 || (jibun?.length ?? 0) > 300) {
+        throw ApiError.contract();
+      }
+      return (road: road, jibun: jibun);
+    });
+    if (items.length > 20) throw ApiError.contract();
+    return items;
   }
 
   Future<List<PropertyCategory>> categories(CancelToken token) async {

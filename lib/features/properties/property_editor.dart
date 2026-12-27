@@ -9,6 +9,7 @@ import '../../core/write_policy.dart';
 import '../auth/session_info.dart';
 import '../auth/session_scope.dart';
 import '../customers/customer_api.dart';
+import 'property_address_suggestions.dart';
 import 'property_api.dart';
 
 bool canEditProperty(BuildContext context, [PropertyDetail? property]) {
@@ -395,6 +396,12 @@ class _PropertyEditorState extends State<PropertyEditor> {
                           Text('매물 종류 · ${widget.property!.categoryName}'),
                         _field('name', '매물명', 100),
                         _field('address', '주소', 300),
+                        PropertyAddressSuggestions(
+                          controller: _fields['address']!,
+                          repository: widget.repository,
+                          locked: locked,
+                          onSelected: () => _changed('address'),
+                        ),
                         _field('addressDetail', '상세 주소 (동·호수)', 100),
                         _field('exclusiveAreaSqm', '전용면적 (㎡)', 13),
                         _field('supplyAreaSqm', '공급면적 (㎡)', 13),

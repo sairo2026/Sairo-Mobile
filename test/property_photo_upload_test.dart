@@ -163,7 +163,10 @@ void main() {
     final confirm = find.text('사진 목록을 확인했습니다');
     expect(confirm, findsNothing);
     await tester.tap(find.text('다시 시도'));
-    await tester.pump();
+    // 쿠키 처리와 Dio 인터셉터를 거쳐 세 번째 조회가 실제로 시작될 때까지 기다린다.
+    for (var i = 0; i < 20 && reads < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 25));
+    }
     expect(reads, 3);
     final button = find.widgetWithText(TextButton, '사진 목록을 확인했습니다');
     expect(tester.widget<TextButton>(button).onPressed, isNull);

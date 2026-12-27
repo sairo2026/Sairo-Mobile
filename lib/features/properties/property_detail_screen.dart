@@ -2,6 +2,8 @@ import 'package:dio/dio.dart' show CancelToken;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
+import '../../core/api_error.dart';
+import '../../core/error_messages.dart';
 import '../../core/format.dart';
 import '../../core/paged_list.dart';
 import '../../core/widgets/info_row.dart';
@@ -12,6 +14,7 @@ import '../customers/customer_detail_screen.dart';
 import 'property_api.dart';
 import 'property_editor.dart';
 import 'property_gallery.dart';
+import 'property_photo_picker.dart';
 
 /// 매물 상세. 사용자 정의 항목·방문·계약은 이번 화면에서 보이지 않는다.
 class PropertyDetailScreen extends StatefulWidget {
@@ -36,6 +39,59 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
         widget.repository.detail(widget.propertyId, cancel),
   );
 
+  bool _addingPhoto=false;
+  bool _confirmPhotos=false;
+  String? _photoMessage;
+  CancelToken? _uploadToken;
+
+  Future<void> _addPhoto(PropertyDetail current)async{
+    final session=SessionScope.maybeOf(context);
+    if(_addingPhoto || _confirmPhotos || session==null || _state.loading || !canEditProperty(context,current))return;
+    setState((){
+      _addingPhoto=true;
+      _photoMessage=null;
+    });
+    var sent=false;
+    try{
+      final file=await choosePropertyPhoto();
+      if(!mounted||file==null || ModalRoute.of(context)?.isCurrent!=true)return;
+      final confirmed=await showDialog<bool>(
+        context:context, builder:(dialog)=>AlertDialog(
+          title:const Text('선택한 사진을 등록할까요?'),
+          content:const Text('사진에 얼굴, 연락처, 신분증 등 불필요한 개인정보가 없는지 확인해 주세요.'),
+          actions:[
+            TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('취소')),
+            FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('사진 등록')),
+          ],
+        ),
+      );
+      if(!mounted||confirmed!=true)return;
+      final now=SessionScope.maybeOf(context);
+      if(now==null || !now.continuesAccessOf(session) || !canEditProperty(context,current) ||
+        current!=_state.value || _state.loading || _state.error!=null || ModalRoute.of(context)?.isCurrent!=true){
+        _photoMessage='매물 또는 권한이 변경됐습니다. 다시 조회하고 선택해 주세요.';
+        return;
+      }
+      final token=_uploadToken=CancelToken();
+      sent=true;
+      await widget.repository.uploadPhoto(current,file,token);
+      _photoMessage='사진을 등록했습니다.';
+    }catch(error){
+      if(!mounted)return;
+      if(!sent){
+        _photoMessage='사진을 열 수 없습니다. 10MB 이하의 JPG, PNG, WebP 파일을 선택해 주세요.';
+      }else if(error is ApiError && !error.isWriteOutcomeUnknown){
+        _photoMessage=describeWriteError(error).message;
+      }else{
+        _confirmPhotos=true;
+        _photoMessage='등록 결과를 확인하지 못했습니다. 사진 목록을 확인하기 전에는 다시 등록하지 마세요.';
+      }
+    }finally{
+      if(mounted&&sent){await _state.load();}
+      if(mounted)setState(()=>_addingPhoto=false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -58,6 +114,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
 
   @override
   void dispose() {
+    _uploadToken?.cancel();
     _state.dispose();
     super.dispose();
   }
@@ -67,7 +124,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
     if (lacksPropertyAndCustomerAccess(context)) {
       return const NoAccessScreen(title: '매물 상세');
     }
-    return Scaffold(
+    return PopScope(canPop:!_addingPhoto,child:Scaffold(
       appBar: AppBar(
         title: const Text('매물 상세'),
         actions: [
@@ -80,6 +137,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
                   item == null ||
                   _state.loading ||
                   _state.error != null ||
+                  _addingPhoto ||
                   !canEditProperty(context, item)) {
                 return const SizedBox.shrink();
               }
@@ -106,7 +164,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
           ),
         ],
       ),
-      body: SafeArea(
+      body: AbsorbPointer(absorbing:_addingPhoto,child:SafeArea(
         child: ListenableBuilder(
           listenable: _state,
           builder: (context, _) {
@@ -122,6 +180,22 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
                 onRefresh: _state.load,
                 child: _Body(
                   property: property,
+                  upload:canEditProperty(context,property) ? Column(
+                    crossAxisAlignment:CrossAxisAlignment.start,
+                    children:[
+                        if(_photoMessage!=null)Text(_photoMessage!),
+                        if(_addingPhoto)const LinearProgressIndicator()
+                        else if(_confirmPhotos)TextButton(
+                           onPressed:_state.loading?null:()=>setState((){_confirmPhotos=false;_photoMessage=null;}),
+                           child:const Text('사진 목록을 확인했습니다'),
+                        )
+                        else if(property.photos.length<20)OutlinedButton(
+                          onPressed:_state.loading?null:()=>_addPhoto(property),
+                          child:const Text('사진 추가'),
+                        )
+                        else const Text('사진은 20장까지 등록할 수 있습니다.'),
+                    ],
+                  ):null,
                   refresh: _state.load,
                   openCustomer: _state.loading ? null : _openCustomer,
                 ),
@@ -138,14 +212,15 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
             return const LoadingView();
           },
         ),
-      ),
-    );
+      )),
+    ));
   }
 }
 
 class _Body extends StatelessWidget {
   const _Body({
     required this.property,
+    required this.upload,
     required this.openCustomer,
     required this.refresh,
   });
@@ -154,6 +229,7 @@ class _Body extends StatelessWidget {
   final ValueChanged<int>? openCustomer;
 
   final PropertyDetail property;
+  final Widget? upload;
 
   Widget _partyCard(PropertyParty party) {
     final id = party.customerId;
@@ -292,6 +368,7 @@ class _Body extends StatelessWidget {
             photos: property.photos,
             refresh: refresh,
           ),
+        if (upload!=null)upload!,
         if (property.description != null) ...[
           const SizedBox(height: 16),
           const Text('설명', style: TextStyle(color: SairoColors.ink2)),

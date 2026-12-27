@@ -10,8 +10,9 @@ import '../auth/session_scope.dart';
 import '../customers/customer_api.dart';
 import '../customers/customer_detail_screen.dart';
 import 'property_api.dart';
+import 'property_editor.dart';
 
-/// 매물 상세(읽기 전용). 사진·사용자 정의 항목·방문·계약은 이번 화면에서 보이지 않는다.
+/// 매물 상세. 사진·사용자 정의 항목·방문·계약은 이번 화면에서 보이지 않는다.
 class PropertyDetailScreen extends StatefulWidget {
   const PropertyDetailScreen({
     super.key,
@@ -44,10 +45,8 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
     if (_state.loading || _state.error != null) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => CustomerDetailScreen(
-          customerId: id,
-          repository: widget.customers,
-        ),
+        builder: (_) =>
+            CustomerDetailScreen(customerId: id, repository: widget.customers),
       ),
     );
     // 고객명 수정 또는 접근 권한 변경을 매물의 연결 목록에도 반영한다.
@@ -68,7 +67,44 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
       return const NoAccessScreen(title: '매물 상세');
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('매물 상세')),
+      appBar: AppBar(
+        title: const Text('매물 상세'),
+        actions: [
+          ListenableBuilder(
+            listenable: _state,
+            builder: (context, _) {
+              final item = _state.value;
+              final session = SessionScope.maybeOf(context);
+              if (session == null ||
+                  item == null ||
+                  _state.loading ||
+                  _state.error != null ||
+                  !canEditProperty(context, item)) {
+                return const SizedBox.shrink();
+              }
+              return TextButton(
+                onPressed: () async {
+                  await Navigator.of(context).push<int>(
+                    MaterialPageRoute<int>(
+                      builder: (_) => PropertyEditor(
+                        session: session,
+                        repository: widget.repository,
+                        customers: widget.customers,
+                        property: item,
+                      ),
+                    ),
+                  );
+                  if (mounted &&
+                      !lacksPropertyAndCustomerAccess(this.context)) {
+                    await _state.load();
+                  }
+                },
+                child: const Text('수정'),
+              );
+            },
+          ),
+        ],
+      ),
       body: SafeArea(
         child: ListenableBuilder(
           listenable: _state,
@@ -76,6 +112,11 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
             final property = _state.value;
             final error = _state.error;
             if (property != null && error == null) {
+              if (property.officeId != null &&
+                  property.officeId !=
+                      SessionScope.maybeOf(context)?.officeId) {
+                return const NoAccessScreen(title: '매물 상세');
+              }
               return RefreshIndicator(
                 onRefresh: _state.load,
                 child: _Body(
@@ -110,12 +151,14 @@ class _Body extends StatelessWidget {
   Widget _partyCard(PropertyParty party) {
     final id = party.customerId;
     final open = openCustomer;
-    final label = Text([
-      party.customerName,
-      if (party.roleLabel != null) party.roleLabel!,
-      '${formatCalendarDate(party.startDate)}부터'
-          '${party.endDate == null ? '' : ' ${formatCalendarDate(party.endDate!)}까지'}',
-    ].join(' · '));
+    final label = Text(
+      [
+        party.customerName,
+        if (party.roleLabel != null) party.roleLabel!,
+        '${formatCalendarDate(party.startDate)}부터'
+            '${party.endDate == null ? '' : ' ${formatCalendarDate(party.endDate!)}까지'}',
+      ].join(' · '),
+    );
     // 이름으로 고객을 추정하거나 전화번호를 미리 불러오지 않는다.
     final onTap = id != null && open != null && party.roleLabel != null
         ? () => open(id)
@@ -138,9 +181,10 @@ class _Body extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final address = [property.address, property.addressDetail]
-        .whereType<String>()
-        .join(' ');
+    final address = [
+      property.address,
+      property.addressDetail,
+    ].whereType<String>().join(' ');
     final occupancy = occupancyLabel(property.occupancyStatus);
     final offers = [
       for (final offer in property.offers)
@@ -149,8 +193,8 @@ class _Body extends StatelessWidget {
     final String? moveIn = property.moveInDate != null
         ? formatCalendarDate(property.moveInDate!)
         : property.moveInNegotiable
-            ? '협의'
-            : null;
+        ? '협의'
+        : null;
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(24),
@@ -186,8 +230,7 @@ class _Body extends StatelessWidget {
         if (property.managingMemberName != null)
           InfoRow(label: '담당자', value: property.managingMemberName!),
         if (property.exclusiveAreaSqm != null)
-          InfoRow(
-              label: '전용면적', value: formatArea(property.exclusiveAreaSqm!)),
+          InfoRow(label: '전용면적', value: formatArea(property.exclusiveAreaSqm!)),
         if (property.supplyAreaSqm != null)
           InfoRow(label: '공급면적', value: formatArea(property.supplyAreaSqm!)),
         if (moveIn != null) InfoRow(label: '입주', value: moveIn),
@@ -197,18 +240,21 @@ class _Body extends StatelessWidget {
             value: property.maintenanceFeeItems == null
                 ? formatWon(property.maintenanceFeeAmount)
                 : '${formatWon(property.maintenanceFeeAmount)} '
-                    '(${property.maintenanceFeeItems})',
+                      '(${property.maintenanceFeeItems})',
           ),
         if (property.leaseEndDate != null)
           InfoRow(
-              label: '임대 만기',
-              value: formatCalendarDate(property.leaseEndDate!)),
+            label: '임대 만기',
+            value: formatCalendarDate(property.leaseEndDate!),
+          ),
         if (offers.isNotEmpty) ...[
           const SizedBox(height: 16),
           Semantics(
             header: true,
-            child: Text('거래 제안',
-                style: Theme.of(context).textTheme.titleMedium),
+            child: Text(
+              '거래 제안',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
           ),
           for (final offer in offers)
             Padding(
@@ -220,11 +266,12 @@ class _Body extends StatelessWidget {
           const SizedBox(height: 16),
           Semantics(
             header: true,
-            child: Text('소유자·점유자',
-                style: Theme.of(context).textTheme.titleMedium),
+            child: Text(
+              '소유자·점유자',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
           ),
-          for (final party in property.parties)
-            _partyCard(party),
+          for (final party in property.parties) _partyCard(party),
         ],
         if (property.description != null) ...[
           const SizedBox(height: 16),

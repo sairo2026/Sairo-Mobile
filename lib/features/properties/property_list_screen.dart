@@ -10,8 +10,9 @@ import '../auth/session_scope.dart';
 import '../customers/customer_api.dart';
 import 'property_api.dart';
 import 'property_detail_screen.dart';
+import 'property_editor.dart';
 
-/// 매물 목록(읽기 전용). 검색어는 입력이 멈춘 뒤 요청 본문으로만 보낸다.
+/// 매물 목록. 검색어는 입력이 멈춘 뒤 요청 본문으로만 보낸다.
 class PropertyListScreen extends StatefulWidget {
   const PropertyListScreen({
     super.key,
@@ -54,16 +55,39 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
     _list.reload();
   }
 
-  void _open(PropertySummary property) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PropertyDetailScreen(
-          propertyId: property.propertyId,
+  Future<void> _register() async {
+    final session = SessionScope.maybeOf(context);
+    if (session == null || !canEditProperty(context)) return;
+    final id = await Navigator.of(context).push<int>(
+      MaterialPageRoute<int>(
+        builder: (_) => PropertyEditor(
+          session: session,
           repository: widget.repository,
           customers: widget.customers,
         ),
       ),
     );
+    if (!mounted) return;
+    final active = SessionScope.maybeOf(context);
+    if (active == null || !active.continuesAccessOf(session)) return;
+    if (id == null) {
+      _list.reload();
+      return;
+    }
+    await _open(id);
+  }
+
+  Future<void> _open(int propertyId) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PropertyDetailScreen(
+          propertyId: propertyId,
+          repository: widget.repository,
+          customers: widget.customers,
+        ),
+      ),
+    );
+    if (mounted && !lacksPropertyAndCustomerAccess(context)) _list.reload();
   }
 
   @override
@@ -73,7 +97,13 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
     }
     final searching = _keyword.isNotEmpty;
     return Scaffold(
-      appBar: AppBar(title: const Text('매물')),
+      appBar: AppBar(
+        title: const Text('매물'),
+        actions: [
+          if (canEditProperty(context))
+            TextButton(onPressed: _register, child: const Text('매물 등록')),
+        ],
+      ),
       body: SafeArea(
         child: Column(
           children: [
@@ -85,12 +115,11 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
             Expanded(
               child: PagedListBody<PropertySummary>(
                 list: _list,
-                emptyTitle:
-                    searching ? '조건에 맞는 매물이 없습니다.' : '등록된 매물이 없습니다.',
+                emptyTitle: searching ? '조건에 맞는 매물이 없습니다.' : '등록된 매물이 없습니다.',
                 emptyBody: searching ? '검색어를 바꿔 다시 찾아 보세요.' : null,
                 itemBuilder: (context, property) => _PropertyCard(
                   property: property,
-                  onTap: () => _open(property),
+                  onTap: () => _open(property.propertyId),
                 ),
               ),
             ),
@@ -155,10 +184,7 @@ class _PropertyCard extends StatelessWidget {
               ),
             ),
           for (final offer in offers)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(offer),
-            ),
+            Padding(padding: const EdgeInsets.only(top: 4), child: Text(offer)),
           if (property.leaseEndDate != null)
             Padding(
               padding: const EdgeInsets.only(top: 4),

@@ -172,6 +172,30 @@ void main() {
       expect(server.where('PATCH', '/api/customers/7').single.data, {'phone': null});
     });
 
+    testWidgets('수정 응답 유실 시 서버가 정규화한 두 연락처를 조회하고 다시 쓰지 않는다', (tester) async {
+      await start(tester);
+      server.overrides['POST /api/customers/duplicate-candidates'] =
+          (_) => jsonBody(200, {'items': <Object?>[]});
+      server.overrides['PATCH /api/customers/7'] =
+          (_) => jsonBody(503, errorBody('SERVICE_UNAVAILABLE'));
+      await press(tester, find.text('테스트 고객'));
+      await press(tester, find.text('수정'));
+      final phone = find.byKey(const Key('customer-phone'));
+      expect(tester.widget<TextField>(phone).enableIMEPersonalizedLearning, false);
+      await tester.enterText(phone, '01012345678');
+      await tester.enterText(find.byKey(const Key('customer-secondaryPhone')), '0111234567');
+      await press(tester, save);
+      expect(find.text('저장 결과 조회'), findsOneWidget);
+      server.overrides['GET /api/customers/7'] = (_) => jsonBody(200, {
+        ...customerDetail(), 'officeId': 3, 'version': 6,
+        'phone': '010-1234-5678', 'secondaryPhone': '011-123-4567',
+      });
+      await press(tester, save);
+      expect(server.where('PATCH', '/api/customers/7'), hasLength(1));
+      expect(find.text('고객 상세'), findsOneWidget);
+      expect(find.text('011-123-4567'), findsOneWidget);
+    });
+
     testWidgets('수정할 때 바뀐 값만 보내고 버전 충돌 시 입력 내용을 남긴다', (tester) async {
       server.overrides['PATCH /api/customers/7'] =
           (_) => jsonBody(409, errorBody('VERSION_CONFLICT'));

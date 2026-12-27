@@ -82,6 +82,13 @@ class _CustomerEditorState extends State<CustomerEditor> {
         key: _value(key).isEmpty ? null : _value(key),
   };
 
+  String _expected(String key, Object? value) {
+    final text = value as String? ?? '';
+    if (key != 'phone' && key != 'secondaryPhone') return text;
+    final match = RegExp(r'^(01[016789])-?(\d{3,4})-?(\d{4})$').firstMatch(text);
+    return match == null ? text : '${match[1]}-${match[2]}-${match[3]}';
+  }
+
   bool _validPhone(String value) {
     final digits = value.replaceAll(RegExp(r'\D'), '');
     return RegExp(r'^\+?[0-9()\- ]+$').hasMatch(value) &&
@@ -203,7 +210,7 @@ class _CustomerEditorState extends State<CustomerEditor> {
             current.version != null &&
             current.version! > customer.version! &&
             _pending!.entries.every(
-              (entry) => saved[entry.key] == (entry.value ?? ''),
+              (entry) => saved[entry.key] == _expected(entry.key, entry.value),
             )) {
           Navigator.of(context).pop(customer.customerId);
         } else {
@@ -279,6 +286,7 @@ class _CustomerEditorState extends State<CustomerEditor> {
       maxLength: max,
       enableSuggestions: false,
       autocorrect: false,
+      enableIMEPersonalizedLearning: false,
       decoration: InputDecoration(
         labelText: label,
         border: const OutlineInputBorder(),

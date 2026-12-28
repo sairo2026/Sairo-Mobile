@@ -18,10 +18,12 @@ class PropertyListScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.customers,
+    this.selecting = false,
   });
 
   final PropertyRepository repository;
   final CustomerRepository customers;
+  final bool selecting;
 
   @override
   State<PropertyListScreen> createState() => _PropertyListScreenState();
@@ -133,9 +135,9 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
     final searching = _keyword.isNotEmpty || _scope != PropertySearchScope.all;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('매물'),
+        title: Text(widget.selecting ? '관련 매물 선택' : '매물'),
         actions: [
-          if (canEditProperty(context))
+          if (!widget.selecting && canEditProperty(context))
             TextButton(onPressed: _register, child: const Text('매물 등록')),
         ],
       ),
@@ -184,7 +186,14 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
                       itemBuilder: (context, property) => _PropertyCard(
                         property: property,
                         onTap: () {
-                          if (!_editing) _open(property.propertyId);
+                          if (_editing ||
+                              lacksPropertyAndCustomerAccess(context))
+                            return;
+                          if (widget.selecting) {
+                            Navigator.pop(context, property);
+                          } else {
+                            _open(property.propertyId);
+                          }
                         },
                       ),
                     ),

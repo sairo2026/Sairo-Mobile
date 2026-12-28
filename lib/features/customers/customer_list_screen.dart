@@ -12,7 +12,12 @@ import 'customer_editor.dart';
 
 /// 고객 목록. 검색어는 입력이 멈춘 뒤 요청 본문으로만 보내고, 연락처는 화면에 보이기만 한다.
 class CustomerListScreen extends StatefulWidget {
-  const CustomerListScreen({super.key, required this.repository});
+  const CustomerListScreen({
+    super.key,
+    required this.repository,
+    this.selecting = false,
+  });
+  final bool selecting;
 
   final CustomerRepository repository;
 
@@ -81,6 +86,10 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   Future<void> _open(CustomerSummary customer) async {
     final openedWith = _accessKey;
     if (_editing || lacksPropertyAndCustomerAccess(context)) return;
+    if (widget.selecting) {
+      if (!customer.archived) Navigator.pop(context, customer);
+      return;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => CustomerDetailScreen(
@@ -120,9 +129,9 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     final searching = _keyword.isNotEmpty;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('고객'),
+        title: Text(widget.selecting ? '관련 고객 선택' : '고객'),
         actions: [
-          if (canEditCustomer(context))
+          if (!widget.selecting && canEditCustomer(context))
             TextButton(onPressed: _create, child: const Text('고객 등록')),
         ],
       ),

@@ -48,12 +48,12 @@ class TaskItem {
   String? get statusLabel => taskStatusLabel(status);
 
   String? get sourceLabel => switch (sourceType) {
-        'MANUAL' => '직접 만든 업무',
-        'VISIT' => '방문 일정',
-        'CONTRACT_BALANCE' => '잔금 예정',
-        'CONTRACT_MATURITY' => '임대 만기',
-        _ => null,
-      };
+    'MANUAL' => '직접 만든 업무',
+    'VISIT' => '방문 일정',
+    'CONTRACT_BALANCE' => '잔금 예정',
+    'CONTRACT_MATURITY' => '임대 만기',
+    _ => null,
+  };
 
   factory TaskItem.fromJson(Object? raw) {
     final json = asObject(raw);
@@ -76,11 +76,11 @@ class TaskItem {
 }
 
 String? taskStatusLabel(String status) => switch (status) {
-      'TODO' => '미완료',
-      'DONE' => '완료',
-      'CANCELLED' => '취소',
-      _ => null,
-    };
+  'TODO' => '미완료',
+  'DONE' => '완료',
+  'CANCELLED' => '취소',
+  _ => null,
+};
 
 typedef TaskCompletion = ({String status, int version, DateTime? completedAt});
 
@@ -121,12 +121,185 @@ class MyMembership {
   }
 }
 
+bool canCreateTask(SessionInfo session) =>
+    session.identityKnown &&
+    session.canViewBusinessData &&
+    session.accessCondition == AccessCondition.active &&
+    !session.legalNoticePending &&
+    session.officeId != null;
+
+typedef TaskMember = ({int id, String name, OfficeRole role});
+
+class TaskDraft {
+  const TaskDraft({
+    required this.title,
+    required this.assigneeId,
+    required this.dueDate,
+    this.dueTime = '',
+    this.memo = '',
+    this.customerId,
+    this.propertyId,
+  });
+
+  final String title, dueDate, dueTime, memo;
+  final int assigneeId;
+  final int? customerId, propertyId;
+
+  String? get invalid {
+    if (title.trim().isEmpty || title.trim().runes.length > 200) {
+      return '할 일 제목을 1자에서 200자 사이로 입력해 주세요.';
+    }
+    try {
+      parseCalendarDate(dueDate.trim());
+    } on ApiError {
+      return '예정일을 연도-월-일 형식으로 확인해 주세요.';
+    }
+    if (dueTime.trim().isNotEmpty &&
+        !RegExp(r'^([01][0-9]|2[0-3]):[0-5][0-9]$').hasMatch(dueTime.trim())) {
+      return '예정 시간을 09:30 형식으로 입력해 주세요.';
+    }
+    if (memo.trim().runes.length > 2000) return '메모는 2,000자까지 입력할 수 있습니다.';
+    return null;
+  }
+
+  Json get data => {
+    'title': title.trim(),
+    'assigneeMembershipId': assigneeId,
+    'dueDate': dueDate.trim(),
+    if (dueTime.trim().isNotEmpty) 'dueTime': dueTime.trim(),
+    if (memo.trim().isNotEmpty) 'memo': memo.trim(),
+    'relatedCustomerId': ?customerId,
+    'relatedPropertyId': ?propertyId,
+  };
+}
+
 class TaskRepository {
-  const TaskRepository(this._client);
+  TaskRepository(this._client);
 
   final ApiClient _client;
 
   static const pageSize = 25;
+  bool _creating = false;
+  Object? _unconfirmed;
+  bool _readFresh = false;
+  bool get _unknownCreate => _unconfirmed != null;
+  bool get canConfirmCreateReview => _unknownCreate && _readFresh;
+  bool get needsCreateReview => _unknownCreate;
+  bool get creating => _creating;
+
+  // 세션 범위의 저장소에 잠금을 남겨 목록을 닫고 다시 열어도 중복 전송을 막는다.
+  void confirmCreateReview() {
+    if (!_creating && canConfirmCreateReview) {
+      _unconfirmed = null;
+      _readFresh = false;
+    }
+  }
+
+  Future<List<TaskMember>> assignees(
+    SessionInfo session,
+    CancelToken cancel,
+  ) async {
+    if (!canCreateTask(session) || session.role == OfficeRole.deputy) {
+      throw const ApiError(statusCode: 403, code: 'FORBIDDEN', message: '');
+    }
+    const size = 50;
+    int? total;
+    final members = <int, TaskMember>{};
+    for (int page = 0; ; page++) {
+      final response = await _client.send(
+        'GET',
+        '/api/offices/current/memberships',
+        query: {'status': 'APPROVED', 'page': page, 'size': size},
+        cancelToken: cancel,
+      );
+      final data = asObject(response.data);
+      final reported = reqCount(data, 'totalElements');
+      total ??= reported;
+      final rows = reqList(data, 'items', asObject);
+      if (reqCount(data, 'page') != page ||
+          reqCount(data, 'size') != size ||
+          total != reported ||
+          rows.length > size ||
+          members.length + rows.length > reported ||
+          (members.length + rows.length < reported && rows.length != size)) {
+        throw ApiError.contract();
+      }
+      for (final row in rows) {
+        final role = OfficeRole.parse(reqString(row, 'role'));
+        final id = reqId(row, 'membershipId');
+        final office = optId(row, 'officeId');
+        // 직원 응답은 식별자·이름·역할·상태만 제공한다.
+        if (role == null ||
+            members.containsKey(id) ||
+            reqString(row, 'status') != 'APPROVED' ||
+            ((office != null || session.role == OfficeRole.owner) &&
+                office != session.officeId)) {
+          throw ApiError.contract();
+        }
+        members[id] = (id: id, name: reqText(row, 'displayName'), role: role);
+      }
+      if (members.length == reported) {
+        return members.values.toList(growable: false);
+      }
+    }
+  }
+
+  Future<int> createTask({
+    required TaskDraft draft,
+    required SessionInfo session,
+    required MyMembership self,
+    required CancelToken cancel,
+  }) async {
+    if (!canCreateTask(session) ||
+        (session.role == OfficeRole.deputy &&
+            (draft.assigneeId != self.membershipId ||
+                draft.customerId != null ||
+                draft.propertyId != null))) {
+      throw const ApiError(statusCode: 403, code: 'FORBIDDEN', message: '');
+    }
+    if (_creating || _unknownCreate || draft.invalid != null) {
+      throw StateError('Task is not ready for submission');
+    }
+    final body = draft.data;
+    _creating = true;
+    try {
+      final response = await _client.send(
+        'POST',
+        '/api/tasks',
+        data: body,
+        requireXsrf: true,
+        cancelToken: cancel,
+      );
+      final row = asObject(response.data);
+      if (response.statusCode != 201 ||
+          reqId(row, 'officeId') != session.officeId ||
+          row['status'] != 'TODO' ||
+          row['sourceType'] != 'MANUAL' ||
+          row['sourceId'] != null ||
+          row['completedAt'] != null ||
+          reqId(row, 'version') < 1 ||
+          !const [
+            'title',
+            'assigneeMembershipId',
+            'dueDate',
+            'dueTime',
+            'relatedCustomerId',
+            'relatedPropertyId',
+            'memo',
+          ].every((key) => row[key] == body[key])) {
+        throw ApiError.contract();
+      }
+      return reqId(row, 'taskId');
+    } catch (error) {
+      if (error is! ApiError || error.isWriteOutcomeUnknown) {
+        _unconfirmed = Object();
+        _readFresh = false;
+      }
+      rethrow;
+    } finally {
+      _creating = false;
+    }
+  }
 
   /// 상태만 바꾼다. 버전 충돌이나 응답 불일치 시 같은 요청을 다시 보내지 않는다.
   Future<TaskCompletion> setCompletion({
@@ -161,8 +334,10 @@ class TaskRepository {
     required int page,
     required TaskStatusFilter status,
     int? assigneeMembershipId,
+    int? officeId,
     required CancelToken cancel,
   }) async {
+    final review = _unconfirmed;
     final response = await _client.send(
       'GET',
       '/api/tasks',
@@ -174,11 +349,24 @@ class TaskRepository {
       },
       cancelToken: cancel,
     );
-    return parsePage(response.data, requestedPage: page);
+    verifySliceOffice(response.data, officeId);
+    final result = parsePage(response.data, requestedPage: page);
+    if (review != null &&
+        review == _unconfirmed &&
+        page == 0 &&
+        officeId != null &&
+        status == TaskStatusFilter.all &&
+        assigneeMembershipId == null) {
+      _readFresh = true;
+    }
+    return result;
   }
 
   @visibleForTesting
-  static PageResult<TaskItem> parsePage(Object? body, {required int requestedPage}) {
+  static PageResult<TaskItem> parsePage(
+    Object? body, {
+    required int requestedPage,
+  }) {
     final json = asObject(body);
     final items = reqList(json, 'items', TaskItem.fromJson);
     final page = reqCount(json, 'page');
@@ -202,7 +390,10 @@ class TaskRepository {
   }
 
   /// 내 소속 번호. 로그인한 사무소·역할과 맞지 않으면 [ApiError.contract]다.
-  Future<MyMembership> myMembership(SessionInfo session, CancelToken cancel) async {
+  Future<MyMembership> myMembership(
+    SessionInfo session,
+    CancelToken cancel,
+  ) async {
     final response = await _client.send(
       'GET',
       '/api/memberships/me',

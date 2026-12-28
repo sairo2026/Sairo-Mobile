@@ -186,6 +186,7 @@ class PropertyDetail {
     required this.offers,
     required this.parties,
     this.photos = const [],
+    this.storedPhotos = const [],
     this.officeId,
     this.version,
     this.managingMembershipId,
@@ -214,6 +215,7 @@ class PropertyDetail {
   final List<PropertyOffer> offers;
   final List<PropertyParty> parties;
   final List<PropertyPhoto?> photos;
+  final List<StoredPhoto> storedPhotos;
   final int? officeId;
   final int? version;
   final int? managingMembershipId;
@@ -238,10 +240,32 @@ class PropertyDetail {
     final json = asObject(raw);
     final id = reqId(json, 'propertyId');
     final office = optId(json, 'officeId');
-    final photos = json['photos'];
+    // PropertyDetailResponse.PhotoItem에는 사무소 번호가 없다.
+    // 상세 내부에서만 부모의 번호를 쓰며, 명시된 null이나 다른 번호는 덮어쓰지 않는다.
+    final rawPhotos = json['photos'];
+    final photos = rawPhotos is List
+        ? [
+            for (final raw in rawPhotos.take(21))
+              if (raw is Json && !raw.containsKey('officeId'))
+                <String, dynamic>{...raw, 'officeId': office}
+              else
+                raw,
+          ]
+        : null;
+    // 갤러리의 부분 표시와 달리 저장 대사는 전체 목록이 일관될 때만 허용한다.
+    final identities = [
+      if (photos != null && photos.length <= 20)
+        for (final photo in photos)
+          ?PropertyPhoto.identity(photo, propertyId: id, officeId: office),
+    ];
+    final consistent = photos != null &&
+        identities.length == photos.length &&
+        identities.map((p) => p.id).toSet().length == identities.length &&
+        identities.map((p) => p.objectKey).toSet().length == identities.length;
     return PropertyDetail(
+      storedPhotos: consistent ? identities : const [],
       photos: [
-        if (photos is List)
+        if (photos != null)
           for (final photo in photos.take(20))
             PropertyPhoto.parse(photo, propertyId: id, officeId: office),
       ],
@@ -531,17 +555,35 @@ class PropertyRepository {
       requireXsrf: true,
       cancelToken: cancel,
     );
-    final photo = PropertyPhoto.parse(
+    final saved = PropertyPhoto.identity(
       result.data,
       propertyId: property.propertyId,
       officeId: property.officeId,
     );
-    if (result.statusCode != 201 ||
-        photo == null ||
-        property.photos.any((item) => item?.id == photo.id)) {
+    if (result.statusCode != 201 || saved == null ||
+        property.photos.any((item) => item?.id == saved.id) ||
+        property.storedPhotos.any((item) => item.id == saved.id || item.objectKey == saved.objectKey)) {
       throw ApiError.contract();
     }
-    return photo.id;
+    final preview = PropertyPhoto.parse(
+      result.data,
+      propertyId: property.propertyId,
+      officeId: property.officeId,
+    );
+    if (preview == null) {
+      // 미리보기가 없어도 등록됐을 수 있다. 후속 조회 실패는 쓰기 결과 미확정으로 처리한다.
+      try {
+        final fresh = await detail(property.propertyId, cancel);
+        if (property.photos.length != property.storedPhotos.length ||
+            fresh.officeId != property.officeId ||
+            fresh.storedPhotos.where((p) => p.id == saved.id || p.objectKey == saved.objectKey).singleOrNull != saved) {
+          throw ApiError.contract();
+        }
+      } on ApiError {
+        throw ApiError.contract();
+      }
+    }
+    return saved.id;
   }
 
   Future<PropertyDetail> detail(int propertyId, CancelToken cancel) async {
@@ -550,6 +592,7 @@ class PropertyRepository {
       '/api/properties/$propertyId',
       cancelToken: cancel,
     );
+    if (response.statusCode != 200) throw ApiError.contract();
     final property = PropertyDetail.fromJson(response.data);
     if (property.propertyId != propertyId) throw ApiError.contract();
     return property;

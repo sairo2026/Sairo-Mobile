@@ -60,6 +60,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
       _photoMessage = null;
     });
     var sent = false;
+    int? uploaded;
     try {
       final file = await widget.pickPhoto();
       if (!mounted ||
@@ -98,7 +99,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
       }
       final token = _uploadToken = CancelToken();
       sent = true;
-      await widget.repository.uploadPhoto(current, file, token);
+      uploaded = await widget.repository.uploadPhoto(current, file, token);
       _photoMessage = '사진을 등록했습니다.';
     } catch (error) {
       if (!mounted) return;
@@ -113,6 +114,10 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
     } finally {
       if (mounted && sent) {
         await _state.load();
+        if (mounted && uploaded != null &&
+            (_state.error != null || _state.value?.photos.any((p) => p?.id == uploaded) != true)) {
+          _photoMessage = '사진 등록을 확인했습니다. 미리보기를 열 수 없어 다시 조회가 필요합니다. 같은 사진을 다시 올리지 마세요.';
+        }
       }
       if (mounted) setState(() => _addingPhoto = false);
     }

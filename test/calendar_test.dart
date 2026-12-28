@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:dio/dio.dart' show ResponseBody;
+import 'package:dio/dio.dart' show CancelToken, ResponseBody;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sairo_mobile/app/app.dart';
@@ -65,6 +65,40 @@ void main() {
       DateTime.utc(2026, 12, 26),
     );
     expect(seoulDay(DateTime.utc(2026, 12, 26, 15)), date);
+  });
+
+  test('시각이 포함된 조회는 한국 자정 전후의 날짜로 요청하고 응답도 같은 날짜로 검증한다', () async {
+    final server = FakeSairoServer();
+    final client = clientFor(server);
+    addTearDown(client.dispose);
+    final repository = CalendarRepository(client);
+    for (final (instant, expected) in [
+      (DateTime.utc(2026, 12, 26, 14, 59, 59, 999), '2026-12-26'),
+      (DateTime.utc(2026, 12, 26, 15), day),
+      (DateTime.utc(2026, 12, 27, 6, 15).toLocal(), day),
+      (date, day),
+    ]) {
+      server.overrides[path] = (_) =>
+          jsonBody(200, calendar(expected, [1], task: true));
+      final result = await repository.fetch(instant, CancelToken());
+      final request = server.where('GET', '/api/home/calendar').last;
+      expect(request.queryParameters['date'], expected);
+      expect(result.date, DateTime.parse('${expected}T00:00:00Z'));
+      expect(result.visits.single.id, 1);
+      expect(result.tasks.single.id, 31);
+    }
+  });
+
+  test('한국 자정 뒤 서버가 전날 일정을 보내면 거부한다', () async {
+    final server = FakeSairoServer();
+    final client = clientFor(server);
+    addTearDown(client.dispose);
+    server.overrides[path] = (_) => jsonBody(200, calendar('2026-12-26', []));
+    await expectLater(
+      CalendarRepository(client)
+          .fetch(DateTime.utc(2026, 12, 26, 15), CancelToken()),
+      throwsA(isA<ApiError>().having((e) => e.isContractError, '계약 오류', true)),
+    );
   });
 
   test('다른 날짜, 종료 역전, 다른 날의 업무와 잘못된 시간은 거부한다', () {

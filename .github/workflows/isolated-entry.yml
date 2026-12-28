@@ -1,0 +1,62 @@
+name: Isolated mobile entry
+on:
+  push:
+    branches: [verify/mobile-entry-real-1228]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.event.repository.private && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LAUNCH_BE_REF: '09a220099d024d2ce162f8dc3e69221d0f5451f0'
+      API_PROXY_TARGET: 'http://127.0.0.1:8080'
+      NEXT_PUBLIC_API_MOCKING: 'disabled'
+      E2E_VERIFY_PUBLIC_ENTRY: '1'
+      E2E_SPECIAL_ISSUANCE_PAUSED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: sairo2026/Sairo-FE
+          ref: 'a13d00318f89783b103b2a0b39b9fcf13fb21e7c'
+          path: frontend
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: sairo2026/Sairo-BE
+          ref: ${{ env.LAUNCH_BE_REF }}
+          path: backend
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78
+        with:
+          distribution: temurin
+          java-version: "21.0.13.1+2"
+      - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4
+        with:
+          channel: stable
+          cache: true
+      - name: Verify app tree before starting disposable services
+        run: |
+          git diff --exit-code a4db3195e3fb79f60b4e0d6e02a05a0257ca6724 HEAD -- lib pubspec.yaml pubspec.lock
+          flutter pub get --enforce-lockfile
+      - name: Start isolated services and run Flutter repositories
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          sed '/^setsid npm run start/,$d' scripts/launch-trial-real-ci.sh > "$RUNNER_TEMP/probe.sh"
+          grep -q 'Disposable DB has Flyway' "$RUNNER_TEMP/probe.sh"
+          cat >> "$RUNNER_TEMP/probe.sh" <<'PROBE'
+          status=0
+          (cd "$GITHUB_WORKSPACE" && flutter test --no-pub -r expanded test/isolated_entry_test.dart) >"$private_dir/probe.log" 2>&1 || status=$?
+          grep -oE 'ISOLATED_(OK|FAIL) [A-Za-z_ -]+' "$private_dir/probe.log" || true
+          check=$(sql -c "select (select count(*) from billing_charge_attempt),(select coalesce(sum(charged_amount),0) from promotion_period),(select count(*) from billing_invoice)")
+          [[ "$check" == '0|0|0' ]] || exit 1
+          echo 'zero charge attempts, charged amount and invoices'
+          [[ "$status" == 0 ]] && grep -q 'ISOLATED_OK' "$private_dir/probe.log" || exit 1
+          PROBE
+          bash "$RUNNER_TEMP/probe.sh"

@@ -11,6 +11,7 @@ import '../../core/widgets/status_views.dart';
 import '../auth/session_info.dart';
 import '../auth/session_scope.dart';
 import 'task_api.dart';
+import 'task_assignment_screen.dart';
 
 /// 업무 상세. 서버에 단건 조회 경로가 없어 목록의 버전으로 상태만 바꾼다.
 class TaskDetailScreen extends StatefulWidget {
@@ -45,7 +46,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       !_forbidden &&
       session.canViewBusinessData &&
       session.continuesAccessOf(widget.session) &&
-      (widget.task.officeId == null || widget.task.officeId == session.officeId);
+      (widget.task.officeId == null ||
+          widget.task.officeId == session.officeId);
 
   bool _canChange(SessionInfo session) =>
       _canView(session) &&
@@ -53,6 +55,35 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       widget.task.officeId != null &&
       _version != null &&
       (_status == 'TODO' || _status == 'DONE');
+
+  Future<void> _manage() async {
+    final active = SessionScope.maybeOf(context) ?? widget.session;
+    if (_saving ||
+        _needsReadback ||
+        _completion != null ||
+        !_canView(active) ||
+        !widget.task.canAssign(active)) {
+      return;
+    }
+    var wrote = false;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TaskAssignmentScreen(
+          session: active,
+          task: widget.task,
+          repository: widget.repository,
+          onWrite: (future) {
+            wrote = true;
+            widget.onWrite(future);
+          },
+        ),
+      ),
+    );
+    // 저장을 시도했다면 뒤로 가더라도 이전 버전의 상세를 다시 쓰지 않는다.
+    if (mounted && wrote && ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.of(context).pop();
+    }
+  }
 
   Future<void> _changeCompletion() async {
     final session = SessionScope.maybeOf(context) ?? widget.session;
@@ -88,7 +119,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       }
       setState(() {
         _forbidden = error.statusCode == 403;
-        _needsReadback = error.code == 'VERSION_CONFLICT' ||
+        _needsReadback =
+            error.code == 'VERSION_CONFLICT' ||
             error.statusCode == 404 ||
             error.isWriteOutcomeUnknown;
         _error = error;
@@ -107,10 +139,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     final completion = _completion;
     final statusLabel = taskStatusLabel(_status);
     final completionAction = _status == 'DONE' ? '완료 취소' : '완료 처리';
-    final completedAt =
-        completion == null ? task.completedAt : completion.completedAt;
+    final completedAt = completion == null
+        ? task.completedAt
+        : completion.completedAt;
     final error = _error;
-    final due = '${formatCalendarDate(task.dueDate)}'
+    final due =
+        '${formatCalendarDate(task.dueDate)}'
         '${task.dueTime == null ? '' : ' ${task.dueTime}'}';
     return Scaffold(
       appBar: AppBar(title: const Text('업무 상세')),
@@ -150,8 +184,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 copy: error == null
                     ? const ErrorCopy('업무 변경 결과를 확인하지 못했습니다.')
                     : describeError(error),
-                extra:
-                    _needsReadback ? '업무 목록에서 최신 상태를 확인해 주세요.' : null,
+                extra: _needsReadback ? '업무 목록에서 최신 상태를 확인해 주세요.' : null,
+              ),
+            ],
+            if (_completion == null && task.canAssign(session)) ...[
+              const SizedBox(height: 16),
+              OutlinedButton(
+                onPressed: _saving || _needsReadback ? null : _manage,
+                child: const Text('담당자 관리'),
               ),
             ],
             if (_canChange(session)) ...[

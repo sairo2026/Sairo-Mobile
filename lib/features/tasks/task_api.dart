@@ -7,6 +7,8 @@ import '../../core/paged_list.dart';
 import '../../core/wire.dart';
 import '../auth/session_info.dart';
 
+part 'task_assignment.dart';
+
 /// 업무 한 건(`GET /api/tasks`의 항목). 단건 조회 경로가 없어 상세 화면도 이 값으로 그린다.
 class TaskItem {
   const TaskItem({
@@ -23,6 +25,11 @@ class TaskItem {
     this.completedAt,
     this.officeId,
     this.version,
+    this.assigneeId,
+    this.scope,
+    this.shared,
+    this.claimed,
+    this.hasWorkFields = false,
   });
 
   final int taskId;
@@ -38,6 +45,24 @@ class TaskItem {
   final DateTime? completedAt;
   final int? officeId;
   final int? version;
+  final int? assigneeId;
+  final String? scope;
+  final bool? shared, claimed;
+  final bool hasWorkFields;
+
+  bool canAssign(SessionInfo session) =>
+      canCreateTask(session) &&
+      (session.role == OfficeRole.owner || session.role == OfficeRole.agent) &&
+      officeId == session.officeId &&
+      status == 'TODO' &&
+      sourceType == 'MANUAL' &&
+      version != null &&
+      assigneeId != null &&
+      (!hasWorkFields ||
+          (const {'PERSONAL', 'ASSIGNED', 'SHARED'}.contains(scope) &&
+              shared == (scope == 'SHARED') &&
+              claimed != null &&
+              (claimed == false || shared == true)));
 
   /// `TODO`·`DONE`·`CANCELLED`. 이 앱이 모르는 값이면 [statusLabel]이 null이다.
   final String status;
@@ -71,6 +96,20 @@ class TaskItem {
       sourceType: reqString(json, 'sourceType'),
       officeId: optId(json, 'officeId'),
       version: optId(json, 'version'),
+      assigneeId: optId(json, 'assigneeMembershipId'),
+      scope: optString(json, 'scope'),
+      shared: optBool(json, 'shared'),
+      claimed: optBool(json, 'claimed'),
+      hasWorkFields: const [
+        'scope',
+        'shared',
+        'claimed',
+        'assignedByMembershipId',
+        'assignedByName',
+        'assignedAt',
+        'originMembershipId',
+        'originName',
+      ].any(json.containsKey),
     );
   }
 }
@@ -242,6 +281,8 @@ class TaskRepository {
   final ApiClient _client;
 
   static const pageSize = 25;
+  final _assignmentReviews = <int, _AssignmentReview>{};
+  final _updating = <int>{};
   bool _creating = false;
   _CreateReview? _unconfirmed;
   int get matchingTasks => _unconfirmed?.matches ?? 0;
@@ -397,6 +438,7 @@ class TaskRepository {
         ? _unconfirmed
         : null;
     final generation = review?.start(page);
+    final pending = Map.of(_assignmentReviews);
     final response = await _client.send(
       'GET',
       '/api/tasks',
@@ -412,6 +454,16 @@ class TaskRepository {
     final result = parsePage(response.data, requestedPage: page);
     if (review != null && review == _unconfirmed && !cancel.isCancelled) {
       review.record(generation!, page, result, response.data);
+    }
+    if (!cancel.isCancelled) {
+      for (final task in result.items) {
+        final check = pending[task.taskId];
+        if (check != null &&
+            task.officeId == officeId &&
+            officeId == check.officeId) {
+          check.fresh = task;
+        }
+      }
     }
     return result;
   }

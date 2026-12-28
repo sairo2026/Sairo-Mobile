@@ -1,7 +1,7 @@
 name: Isolated mobile world
 on:
   push:
-    branches: [verify/mobile-world-nested-1228]
+    branches: [verify/mobile-be-836-isolated]
 permissions:
   contents: read
 jobs:
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      LAUNCH_BE_REF: '09a220099d024d2ce162f8dc3e69221d0f5451f0'
+      LAUNCH_BE_REF: '6952962763c7b341a3c5fadba3064d63c3e1b5f7'
       API_PROXY_TARGET: 'http://127.0.0.1:8080'
       NEXT_PUBLIC_API_MOCKING: 'disabled'
       E2E_VERIFY_PUBLIC_ENTRY: '1'

@@ -1,0 +1,57 @@
+name: Verify unsigned iOS at Mobile 22
+
+on:
+  push:
+    branches:
+      - verify/ios-unsigned-mobile-22-20261228
+
+permissions:
+  contents: read
+
+jobs:
+  ios-unsigned:
+    if: github.run_attempt == 1
+    name: Compile unsigned iOS device app
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Check out exact Mobile 22 source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 7ea78b439396092e65cfe3222517a97651dd486c
+          persist-credentials: false
+
+      - name: Check source and toolchain
+        run: |
+          test "$(git rev-parse HEAD)" = '7ea78b439396092e65cfe3222517a97651dd486c'
+          test -f pubspec.lock
+          echo "Product SHA $(git rev-parse HEAD)"
+          xcodebuild -version
+          uname -m
+
+      - name: Set up the Flutter version used in Mobile 22 CI
+        uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4
+        with:
+          channel: stable
+          flutter-version: '3.50.4'
+          cache: false
+
+      - name: Resolve locked Flutter dependencies
+        run: |
+          flutter --version
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+
+      - name: Build unsigned release for iOS devices
+        run: flutter build ios --release --no-codesign --no-pub
+
+      - name: Verify the unsigned device app was built
+        run: |
+          test -x build/ios/iphoneos/Runner.app/Runner
+          test ! -e build/ios/iphoneos/Runner.app/embedded.mobileprovision
+          file build/ios/iphoneos/Runner.app/Runner
+          if codesign -dv build/ios/iphoneos/Runner.app >/dev/null 2>&1; then
+            echo 'Unexpected signature on the compiled app'
+            exit 1
+          fi
+          git diff --exit-code

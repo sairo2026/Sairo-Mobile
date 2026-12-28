@@ -58,6 +58,39 @@ ResponseBody _memberGate(RequestOptions req) {
 }
 
 void main() {
+  test('회원 확인에서 한 번만 내려오는 XSRF로 첫 로그인 요청을 보호한다', () async {
+    final gate = _Adapter(
+      (req) => req.uri.path == '/api/me'
+          ? ResponseBody.fromString(
+              '{}',
+              401,
+              headers: {
+                'content-type': ['application/json'],
+                'set-cookie': [
+                  'XSRF-TOKEN=test-only; Path=/; Secure; SameSite=Lax',
+                  'SESSION=ignored; Path=/; Secure; HttpOnly',
+                ],
+              },
+            )
+          : _reply(),
+    );
+    final access = TeamAccess(transport: _client(gate));
+    expect(await access.enter(_example), isNull);
+    final api = _Adapter((_) => ResponseBody.fromString('{}', 200));
+    final client = access.createClient(
+      () => fail('expired'),
+      transport: _client(api),
+    );
+    await client.send('POST', '/api/auth/login', requireXsrf: true);
+    final request = api.requests.single;
+    expect(request.headers['X-XSRF-TOKEN'], 'test-only');
+    expect(request.headers['cookie'], contains('XSRF-TOKEN=test-only'));
+    expect(request.headers['cookie'], contains('__Host-sairoTeam='));
+    expect(request.headers['cookie'], isNot(contains('SESSION=ignored')));
+    client.dispose();
+    access.dispose();
+  });
+
   test('공용 좌석 경로 이후 운영자 권한은 차단하고 암호가 든 HTML을 요청하지 않는다', () async {
     final gate = _Adapter(
       (req) => req.uri.path == '/api/me'
@@ -68,6 +101,45 @@ void main() {
     expect(await access.enter(_example), isNotNull);
     expect(gate.requests.map((r) => r.uri.path), ['/_team/login', '/api/me']);
     expect(() => access.createClient(() {}), throwsStateError);
+    access.dispose();
+  });
+
+  test('로그아웃 때 게이트 세션도 종료하고 재접속 시 새 XSRF로 로그인한다', () async {
+    var generation = 0;
+    final gate = _Adapter((r) {
+      if (r.uri.path != '/api/me') return _reply();
+      generation++;
+      return ResponseBody.fromString(
+        '{}',
+        401,
+        headers: {
+          'content-type': ['application/json'],
+          'set-cookie': [
+            'XSRF-TOKEN=issued-$generation; Path=/; Secure; SameSite=Lax',
+          ],
+        },
+      );
+    });
+    final access = TeamAccess(transport: _client(gate));
+    var exits = 0;
+    for (var i = 1; i <= 2; i++) {
+      expect(await access.enter(_example), isNull);
+      final api = _Adapter((_) => ResponseBody.fromString('{}', 200));
+      final client = access.createClient(
+        () => exits++,
+        transport: _client(api),
+      );
+      await client.send('POST', '/api/auth/login', requireXsrf: true);
+      expect(api.requests.single.headers['X-XSRF-TOKEN'], 'issued-$i');
+      await client.clearSession();
+      expect(exits, i);
+      expect(gate.requests.last.uri.path, '/_team/signout');
+      await expectLater(
+        client.dio.get<dynamic>('/api/me'),
+        throwsA(isA<DioException>()),
+      );
+      client.dispose();
+    }
     access.dispose();
   });
 
@@ -86,7 +158,6 @@ void main() {
     await client.dio.get<dynamic>('/api/me');
     expect(api.requests.single.headers['cookie'], '__Host-sairoTeam=$_example');
     expect(api.requests.single.followRedirects, isFalse);
-    await client.clearSession();
     await client.dio.post<dynamic>('/api/auth/login');
     expect(api.requests.last.headers['Origin'], trialOrigin);
     expect(api.requests.last.headers['cookie'], '__Host-sairoTeam=$_example');

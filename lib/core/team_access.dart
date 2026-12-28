@@ -1,5 +1,6 @@
 import 'dart:io' show Cookie, SameSite;
 
+import 'package:cookie_jar/cookie_jar.dart' show CookieJar;
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 
@@ -17,11 +18,13 @@ class TeamAccess {
 
   final Dio _gate;
   String? _cookie;
+  CookieJar? _initialCookies;
 
   static const _refused = '접속 코드를 확인하세요. 운영자 계정은 웹에서 이용해 주세요.';
 
   Future<String?> enter(String code) async {
     _cookie = null;
+    _initialCookies = null;
     if (!kDebugMode || !RegExp(r'^[a-zA-Z0-9_-]{8,120}$').hasMatch(code)) {
       return _refused;
     }
@@ -82,6 +85,22 @@ class TeamAccess {
           )) {
         return _refused;
       }
+      // The gateway keeps the upstream cookie and only forwards Set-Cookie once.
+      // Pass the initial member anti-forgery cookie to the same in-memory jar
+      // used by ApiClient. Never import a product session from the probe.
+      final jar = CookieJar();
+      for (final value in member.headers['set-cookie'] ?? const <String>[]) {
+        final token = Cookie.fromSetCookieValue(value);
+        if (token.name == ApiClient.xsrfCookieName &&
+            token.secure &&
+            !token.httpOnly &&
+            token.domain == null &&
+            token.path == '/' &&
+            token.value.isNotEmpty) {
+          await jar.saveFromResponse(Uri.parse('$trialOrigin/api/me'), [token]);
+        }
+      }
+      _initialCookies = jar;
       _cookie = cookie.value;
       return null;
     } catch (_) {
@@ -91,8 +110,22 @@ class TeamAccess {
 
   ApiClient createClient(void Function() expired, {Dio? transport}) {
     if (!kDebugMode || _cookie == null) throw StateError('팀 인증이 필요합니다.');
-    final client = ApiClient(baseUrl: trialOrigin, dio: transport);
+    final jar = _initialCookies;
+    if (jar == null) throw StateError('팀 접속을 다시 확인해 주세요.');
+    _initialCookies = null;
     final session = _cookie;
+    final client = _TeamClient(
+      onClear: () {
+        if (_cookie == session) {
+          final done = exit();
+          expired();
+          return done;
+        }
+        return Future<void>.value();
+      },
+      cookieJar: jar,
+      dio: transport,
+    );
     client.dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (request, handler) {
@@ -128,6 +161,7 @@ class TeamAccess {
               !type.toLowerCase().contains('json') &&
               (response.data == null || response.data == '')) {
             _cookie = null;
+            _initialCookies = null;
             expired();
           }
           handler.next(response);
@@ -140,6 +174,7 @@ class TeamAccess {
   Future<void> exit() async {
     final current = _cookie;
     _cookie = null;
+    _initialCookies = null;
     if (current == null) return;
     try {
       await _gate.post<String>(
@@ -159,6 +194,23 @@ class TeamAccess {
 
   void dispose() {
     _cookie = null;
+    _initialCookies = null;
     _gate.close(force: true);
+  }
+}
+
+// The team gateway retains the upstream session. Dropping only local cookies
+// could recover the old member or strand the next login without an XSRF cookie.
+class _TeamClient extends ApiClient {
+  _TeamClient({required this.onClear, super.dio, super.cookieJar})
+    : super(baseUrl: trialOrigin);
+
+  final Future<void> Function() onClear;
+
+  @override
+  Future<void> clearSession() async {
+    final closing = onClear();
+    await super.clearSession();
+    await closing;
   }
 }

@@ -14,6 +14,8 @@ import '../notifications/notification_api.dart';
 import '../notifications/notification_screen.dart';
 import '../properties/property_api.dart';
 import '../properties/property_list_screen.dart';
+import '../records/record_api.dart';
+import '../records/record_screen.dart';
 import '../tasks/task_api.dart';
 import '../tasks/task_list_screen.dart';
 import '../visits/visit_api.dart';
@@ -179,6 +181,17 @@ class _TabsScaffoldState extends State<_TabsScaffold> {
     );
   }
 
+  void _openRecord(RecordKind kind) {
+    final session=widget.session;
+    if (widget.controller.busy || !kind.allowed(session)) {
+      return;
+    }
+    final records = RecordRepository(widget.client, session);
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => RecordScreen(repository: records, kind: kind),
+    ));
+  }
+
   void _openNotifications() {
     if (!widget.session.canViewBusinessData) return;
     Navigator.of(context).push(
@@ -212,6 +225,7 @@ class _TabsScaffoldState extends State<_TabsScaffold> {
         session: widget.session,
         signingOut: widget.controller.busy,
         onSignOut: widget.controller.signOut,
+        onOpenRecord: _openRecord,
         onOpenNotifications: widget.session.canViewBusinessData
             ? _openNotifications
             : null,

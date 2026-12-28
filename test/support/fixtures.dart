@@ -61,6 +61,7 @@ Map<String, Object?> taskItem({
     };
 
 Map<String, Object?> customerItem({Object? name = '홍길동', Object? phone = '010-1234-5678', Object? roles}) => {
+      'officeId': 3,
       'customerId': 7,
       'name': name,
       'isCorporation': false,
@@ -75,6 +76,7 @@ Map<String, Object?> customerDetail({
   Object? deletedAt,
 }) =>
     {
+      'officeId': 3,
       'customerId': 7,
       'name': '홍길동',
       'isCorporation': false,
@@ -95,6 +97,7 @@ Map<String, Object?> customerDetail({
     };
 
 Map<String, Object?> propertyItem({Object? offers, Object? lease, Object? stage = 'ACTIVE'}) => {
+      'officeId': 3,
       'propertyId': 2,
       'name': '역삼 센터빌 301호',
       'address': '서울 강남구 역삼동 1',
@@ -119,6 +122,7 @@ Map<String, Object?> propertyItem({Object? offers, Object? lease, Object? stage 
     };
 
 Map<String, Object?> propertyDetail({Object? area, Object? negotiable = true}) => {
+      'officeId': 3,
       'propertyId': 2,
       'name': '역삼 센터빌 301호',
       'address': null,

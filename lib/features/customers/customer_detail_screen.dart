@@ -73,7 +73,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
             final error = _state.error;
             if (customer != null && error == null) {
               final office = SessionScope.maybeOf(context)?.officeId;
-              if (office != null && customer.officeId != null && customer.officeId != office) {
+              if (office != null && customer.officeId != office) {
                 return const NoAccessScreen(title: '고객 상세');
               }
               return RefreshIndicator(

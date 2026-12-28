@@ -201,9 +201,8 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
                 final property = _state.value;
                 final error = _state.error;
                 if (property != null && error == null) {
-                  if (property.officeId != null &&
-                      property.officeId !=
-                          SessionScope.maybeOf(context)?.officeId) {
+                  if (property.officeId !=
+                      SessionScope.maybeOf(context)?.officeId) {
                     return const NoAccessScreen(title: '매물 상세');
                   }
                   return RefreshIndicator(

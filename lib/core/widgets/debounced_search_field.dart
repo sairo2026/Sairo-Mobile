@@ -14,6 +14,7 @@ class DebouncedSearchField extends StatefulWidget {
     required this.label,
     required this.hint,
     required this.onSearch,
+    this.onPending,
     this.debounce = const Duration(milliseconds: 400),
   });
 
@@ -22,6 +23,7 @@ class DebouncedSearchField extends StatefulWidget {
 
   /// 앞뒤 공백을 지운 검색어(빈 문자열이면 검색 조건 없음).
   final ValueChanged<String> onSearch;
+  final VoidCallback? onPending;
   final Duration debounce;
 
   static const maxLength = 100;
@@ -34,6 +36,7 @@ class _DebouncedSearchFieldState extends State<DebouncedSearchField> {
   final _controller = TextEditingController();
   Timer? _timer;
   String _sent = '';
+  bool _invalidated = false;
 
   @override
   void initState() {
@@ -57,11 +60,13 @@ class _DebouncedSearchFieldState extends State<DebouncedSearchField> {
 
   void _onValueChanged() {
     _timer?.cancel();
-    if (_composing) {
-      return;
-    }
     final text = _controller.text.trim();
-    if (text == _sent) {
+    // 조합 중에도 이전 응답과 기존 선택 동작은 즉시 무효화한다.
+    if (text != _sent && !_invalidated && widget.onPending != null) {
+      _invalidated = true;
+      widget.onPending!();
+    }
+    if (_composing || (text == _sent && !_invalidated)) {
       return;
     }
     _timer = Timer(widget.debounce, () => _send(text));
@@ -69,9 +74,10 @@ class _DebouncedSearchFieldState extends State<DebouncedSearchField> {
 
   void _send(String text) {
     _timer?.cancel();
-    if (!mounted || text == _sent) {
+    if (!mounted || (text == _sent && !_invalidated)) {
       return;
     }
+    _invalidated = false;
     _sent = text;
     widget.onSearch(text);
   }
@@ -91,11 +97,12 @@ class _DebouncedSearchFieldState extends State<DebouncedSearchField> {
         key: const Key('search-field'),
         controller: _controller,
         maxLength: DebouncedSearchField.maxLength,
-        buildCounter: (context,
-                {required currentLength,
-                required isFocused,
-                required maxLength}) =>
-            null,
+        buildCounter: (
+          context, {
+          required currentLength,
+          required isFocused,
+          required maxLength,
+        }) => null,
         textInputAction: TextInputAction.search,
         autocorrect: false,
         enableIMEPersonalizedLearning: false,
@@ -113,14 +120,20 @@ class _DebouncedSearchFieldState extends State<DebouncedSearchField> {
                   IconButton(
                     key: const Key('search-clear'),
                     tooltip: '검색어 지우기',
-                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
                     icon: const Icon(Icons.close),
                     onPressed: _clear,
                   ),
                 IconButton(
                   key: const Key('search-submit'),
                   tooltip: '검색',
-                  constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
                   icon: const Icon(Icons.search),
                   onPressed: _submitNow,
                 ),

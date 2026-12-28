@@ -23,7 +23,10 @@ class SessionScope extends InheritedNotifier<ValueNotifier<SessionInfo>> {
 /// 현재 세션이 고객·매물을 볼 수 없으면 true. 세션을 알 수 없는 화면(범위 밖)은 서버 권한 검사에 맡긴다.
 bool lacksPropertyAndCustomerAccess(BuildContext context) {
   final session = SessionScope.maybeOf(context);
-  return session != null && !session.canViewPropertiesAndCustomers;
+  return session != null &&
+      (!session.identityKnown ||
+          session.officeId == null ||
+          !session.canViewPropertiesAndCustomers);
 }
 
 /// 권한이 줄어든 세션에서 개인정보가 담긴 화면 대신 보이는 안내.

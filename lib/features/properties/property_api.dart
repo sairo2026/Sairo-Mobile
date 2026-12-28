@@ -297,6 +297,15 @@ Json editableProperty(PropertyDetail? property) => {
 
 typedef AddressCandidate = ({String road, String? jibun});
 
+enum PropertySearchScope {
+  all('전체 매물'),
+  available('거래 가능'),
+  draft('임시저장만');
+
+  const PropertySearchScope(this.label);
+  final String label;
+}
+
 class PropertyRepository {
   const PropertyRepository(this._client);
 
@@ -307,6 +316,8 @@ class PropertyRepository {
   /// 검색어는 URL이 아니라 요청 본문(`criteria`)으로만 보낸다. [cursor]가 있으면 `page`는 보내지 않는다.
   Future<PageResult<PropertySummary>> list({
     required String keyword,
+    int? officeId,
+    PropertySearchScope scope = PropertySearchScope.all,
     String? cursor,
     required CancelToken cancel,
   }) async {
@@ -314,13 +325,20 @@ class PropertyRepository {
     final response = await _client.send(
       'POST',
       '/api/properties/slice',
+      requireXsrf: true,
       data: {
-        'criteria': {if (trimmed.isNotEmpty) 'keyword': trimmed},
+        'criteria': {
+          if (trimmed.isNotEmpty) 'keyword': trimmed,
+          if (scope == PropertySearchScope.available)
+            'searchScope': 'AVAILABLE',
+          if (scope == PropertySearchScope.draft) 'registrationStage': 'DRAFT',
+        },
         'size': pageSize,
         'cursor': ?cursor,
       },
       cancelToken: cancel,
     );
+    verifySliceOffice(response.data, officeId);
     return parsePropertySlice(response.data);
   }
 

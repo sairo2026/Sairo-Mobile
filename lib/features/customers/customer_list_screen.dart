@@ -24,6 +24,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   late final PagedList<CustomerSummary> _list = PagedList(
     fetch: (token, cancel) => widget.repository.list(
       keyword: _keyword,
+      officeId: _officeId,
       cursor: token,
       cancel: cancel,
     ),
@@ -31,10 +32,30 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   );
   String _keyword = '';
 
+  bool _editing = false;
+  int? _officeId;
+  String? _accessKey;
+
   @override
-  void initState() {
-    super.initState();
-    _list.reload();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final session = SessionScope.maybeOf(context);
+    final key = session?.accessKey ?? 'standalone';
+    if (key == _accessKey) return;
+    _accessKey = key;
+    _officeId = session?.officeId;
+    _editing = false;
+    _keyword = '';
+    if (lacksPropertyAndCustomerAccess(context)) {
+      _list.invalidate();
+    } else {
+      _list.reload();
+    }
+  }
+
+  void _pending() {
+    setState(() => _editing = true);
+    _list.invalidate();
   }
 
   @override
@@ -44,11 +65,16 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   }
 
   void _search(String keyword) {
-    setState(() => _keyword = keyword);
+    if (lacksPropertyAndCustomerAccess(context)) return;
+    setState(() {
+      _editing = false;
+      _keyword = keyword;
+    });
     _list.reload();
   }
 
   Future<void> _open(CustomerSummary customer) async {
+    if (_editing || lacksPropertyAndCustomerAccess(context)) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => CustomerDetailScreen(
@@ -62,13 +88,20 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
 
   Future<void> _create() async {
     final id = await Navigator.of(context).push<int>(
-      MaterialPageRoute<int>(builder: (_) => CustomerEditor(repository: widget.repository)),
+      MaterialPageRoute<int>(
+        builder: (_) => CustomerEditor(repository: widget.repository),
+      ),
     );
-    if (!mounted || id == null) return;
+    if (!mounted || id == null || lacksPropertyAndCustomerAccess(context)) {
+      return;
+    }
     _list.refresh();
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => CustomerDetailScreen(customerId: id, repository: widget.repository),
-    ));
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            CustomerDetailScreen(customerId: id, repository: widget.repository),
+      ),
+    );
     if (mounted) _list.refresh();
   }
 
@@ -79,29 +112,37 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     }
     final searching = _keyword.isNotEmpty;
     return Scaffold(
-      appBar: AppBar(title: const Text('고객'), actions: [
-        if (canEditCustomer(context))
-          TextButton(onPressed: _create, child: const Text('고객 등록')),
-      ]),
+      appBar: AppBar(
+        title: const Text('고객'),
+        actions: [
+          if (canEditCustomer(context))
+            TextButton(onPressed: _create, child: const Text('고객 등록')),
+        ],
+      ),
       body: SafeArea(
         child: Column(
           children: [
             DebouncedSearchField(
+              key: ValueKey(_accessKey),
+              onPending: _pending,
               label: '고객 검색',
               hint: '이름이나 연락처 일부를 입력해 주세요.',
               onSearch: _search,
             ),
             Expanded(
-              child: PagedListBody<CustomerSummary>(
-                list: _list,
-                emptyTitle:
-                    searching ? '조건에 맞는 고객이 없습니다.' : '등록된 고객이 없습니다.',
-                emptyBody: searching ? '검색어를 바꿔 다시 찾아 보세요.' : null,
-                itemBuilder: (context, customer) => _CustomerCard(
-                  customer: customer,
-                  onTap: () => _open(customer),
-                ),
-              ),
+              child: _editing
+                  ? const Center(child: Text('검색어를 입력하고 있습니다.'))
+                  : PagedListBody<CustomerSummary>(
+                      list: _list,
+                      emptyTitle: searching
+                          ? '조건에 맞는 고객이 없습니다.'
+                          : '등록된 고객이 없습니다.',
+                      emptyBody: searching ? '검색어를 바꿔 다시 찾아 보세요.' : null,
+                      itemBuilder: (context, customer) => _CustomerCard(
+                        customer: customer,
+                        onTap: () => _open(customer),
+                      ),
+                    ),
             ),
           ],
         ),

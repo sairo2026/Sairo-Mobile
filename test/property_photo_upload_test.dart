@@ -65,6 +65,83 @@ void main() {
       throwsFormatException,
     );
   });
+  test('등록 응답의 주소를 열 수 없으면 같은 매물의 사진 번호와 객체 키를 다시 대조한다', () async {
+    final server = FakeSairoServer();
+    final client = clientFor(server);
+    addTearDown(client.dispose);
+    final opaque = {...response, 'url': 'https://storage.invalid/photo'};
+    server.overrides['POST $path'] = (_) => jsonBody(201, opaque);
+    server.overrides['GET /api/properties/2'] = (_) => jsonBody(200, {
+      ...propertyDetail(),
+      'officeId': 3,
+      'propertyId': 2,
+      'photos': [opaque],
+    });
+    final repository = PropertyRepository(client);
+    final id = await repository.uploadPhoto(
+      detail,
+      propertyPhotoForm(jpeg),
+      CancelToken(),
+    );
+    expect(id, 9);
+    expect(server.where('POST', path), hasLength(1));
+    expect(server.where('GET', '/api/properties/2'), hasLength(1));
+    final fresh = await repository.detail(2, CancelToken());
+    expect(fresh.photos.single, isNull);
+    expect(fresh.storedPhotos.single, (id: 9, objectKey: key));
+    await expectLater(
+      repository.uploadPhoto(fresh, propertyPhotoForm(jpeg), CancelToken()),
+      throwsA(isA<ApiError>()),
+    );
+    expect(
+      server.requests.every((r) => r.uri.host == 'example.invalid'),
+      isTrue,
+    );
+  });
+
+  test('사진 재조회 거부·다른 사무소·객체 키 불일치·중복은 모두 결과 미확정으로 남긴다', () async {
+    final opaque = {...response, 'url': null};
+    for (final raw in [
+      null,
+      {...opaque, 'officeId': 4},
+      {...opaque, 'objectKey': key.replaceFirst('4abdcd41', '1abdcd41')},
+      {...opaque, 'photoId': 10},
+      opaque,
+      {...opaque, 'officeId': 77},
+      {...opaque, 'photoId': 0},
+    ]) {
+      final server = FakeSairoServer();
+      final client = clientFor(server);
+      addTearDown(client.dispose);
+      final repository = PropertyRepository(client);
+      server.overrides['POST $path'] = (_) => jsonBody(201, opaque);
+      server.overrides['GET /api/properties/2'] = (_) => raw == null
+          ? jsonBody(403, errorBody('FORBIDDEN'))
+          : jsonBody(200, {
+              ...propertyDetail(),
+              'officeId': 3,
+              'propertyId': 2,
+              'photos': [
+                raw,
+                if (identical(raw, opaque) ||
+                    raw['officeId'] == 77 ||
+                    raw['photoId'] == 0)
+                  opaque,
+              ],
+            });
+      await expectLater(
+        repository.uploadPhoto(detail, propertyPhotoForm(jpeg), CancelToken()),
+        throwsA(
+          isA<ApiError>().having(
+            (e) => e.isWriteOutcomeUnknown,
+            'unconfirmed',
+            isTrue,
+          ),
+        ),
+      );
+      expect(server.where('POST', path), hasLength(1));
+    }
+  });
   test('사진은 XSRF를 사용하고 서버가 반환한 새 사진 번호를 검증한다', () async {
     final server = FakeSairoServer();
     final client = clientFor(server);
@@ -83,6 +160,46 @@ void main() {
     expect(request.headers['X-XSRF-TOKEN'], server.xsrf);
     expect(request.headers['Idempotency-Key'], isNull);
     expect(request.contentType, startsWith('multipart/form-data'));
+  });
+  test('불완전한 상세 응답 또는 20장 초과 목록으로는 등록 결과를 확정하지 않는다', () async {
+    final opaque = {...response, 'url': null};
+    for (final status in [200, 206]) {
+      final server = FakeSairoServer();
+      final client = clientFor(server);
+      addTearDown(client.dispose);
+      server.overrides['POST $path'] = (_) => jsonBody(201, opaque);
+      server.overrides['GET /api/properties/2'] = (_) => jsonBody(status, {
+        ...propertyDetail(),
+        'officeId': 3,
+        'propertyId': 2,
+        'photos': [
+          opaque,
+          if (status == 200) ...[
+            for (var i = 1; i <= 19; i++)
+              {
+                ...opaque,
+                'photoId': i + 9,
+                'objectKey': key.replaceFirst(
+                  '4abdcd41',
+                  i.toString().padLeft(8, '0'),
+                ),
+              },
+            opaque,
+          ],
+        ],
+      });
+      await expectLater(
+        PropertyRepository(client)
+            .uploadPhoto(detail, propertyPhotoForm(jpeg), CancelToken()),
+        throwsA(
+          isA<ApiError>().having(
+            (e) => e.isWriteOutcomeUnknown,
+            'unconfirmed',
+            isTrue,
+          ),
+        ),
+      );
+    }
   });
   test('다른 사무소 응답 또는 통신 오류 시 미확정 상태를 유지하고 다시 올리지 않는다', () async {
     for (final status in [201, 503]) {

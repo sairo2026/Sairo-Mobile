@@ -115,17 +115,20 @@ class CalendarRepository {
     CancelToken cancel, {
     DaySchedule? previous,
   }) async {
+    // 서버는 한국 날짜만 받는다. 현재 시각과 화면에서 선택한 날짜 모두
+    // 같은 날짜 값으로 요청하고, 응답도 그 날짜에 대해 검증한다.
+    final day = seoulDay(date);
     // 웹과 동일하게 앞 페이지의 마지막 항목을 겹쳐 받아 삭제·삽입에 따른 밀림을 확인한다.
     final response = await client.send(
       'GET',
       '/api/home/calendar',
       query: {
-        'date': date.toIso8601String().split('T').first,
+        'date': day.toIso8601String().split('T').first,
         'visitLimit': DaySchedule.pageSize + (previous == null ? 0 : 1),
         if (previous != null) 'visitOffset': previous.visits.length - 1,
       },
       cancelToken: cancel,
     );
-    return DaySchedule.parse(response.data, date, previous: previous);
+    return DaySchedule.parse(response.data, day, previous: previous);
   }
 }

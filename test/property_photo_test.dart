@@ -24,6 +24,32 @@ PropertyPhoto? parse(Map<String, Object?> values) =>
     PropertyPhoto.parse({..._data, ...values}, propertyId: 2, officeId: 3);
 
 void main() {
+  test('상세 목록의 사진만 부모의 사무소 번호를 사용하고 명시된 값과 업로드 응답은 그대로 검증한다', () {
+    final nested = Map.of(_data)..remove('officeId');
+    final item = PropertyDetail.fromJson({
+      ...propertyDetail(),
+      'officeId': 3,
+      'propertyId': 2,
+      'photos': [nested],
+    });
+    expect(item.storedPhotos.single, (id: 42, objectKey: _key));
+    expect(item.photos.single?.id, 42);
+    expect(PropertyPhoto.parse(nested, propertyId: 2, officeId: 3), isNull);
+    for (final bad in [
+      {...nested, 'officeId': null},
+      {...nested, 'officeId': 7},
+      {...nested, 'objectKey': _key.replaceFirst('/2/', '/3/')},
+    ]) {
+      final row = PropertyDetail.fromJson({
+        ...propertyDetail(),
+        'officeId': 3,
+        'propertyId': 2,
+        'photos': [bad],
+      });
+      expect(row.photos.single, isNull);
+      expect(row.storedPhotos, isEmpty);
+    }
+  });
   test('잘못된 만료 시각은 해당 사진만 차단하고 매물과 다른 사진을 남긴다', () {
     final detail = PropertyDetail.fromJson({
       ...propertyDetail(),

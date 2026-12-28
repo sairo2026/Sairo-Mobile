@@ -75,7 +75,7 @@ void main() {
       ...propertyDetail(),
       'officeId': 3,
       'propertyId': 2,
-      'photos': [opaque],
+      'photos': [Map.of(opaque)..remove('officeId')],
     });
     final repository = PropertyRepository(client);
     final id = await repository.uploadPhoto(

@@ -55,8 +55,9 @@ void main() {
   testWidgets('조합 중 이전 응답과 결과를 버리고 원래 검색어로 되돌아가도 조회한다', (tester) async {
     final slow = Completer<ResponseBody>();
     server.overrides['POST $cp'] = (request) {
-      if ((request.data as Map)['criteria']['keyword'] == '가')
+      if ((request.data as Map)['criteria']['keyword'] == '가') {
         return slow.future;
+      }
       return jsonBody(200, sliceBody([customerItem(name: '처음 결과')]));
     };
     await open(tester);

@@ -253,6 +253,7 @@ void main() {
   test('공동 담당 충돌은 재전송하지 않고, 누락된 응답은 최신 목록과 관계 재조회까지 잠근다', () async {
     server.overrides['PUT $shares'] = (_) =>
         jsonBody(409, errorBody('VERSION_CONFLICT'));
+    row['version'] = 2;
     final first = await read();
     await expectLater(
       first.save(owner, AssignmentAction.share, {}, CancelToken()),
@@ -277,6 +278,31 @@ void main() {
       ),
     );
     await expectLater(read(), throwsA(isA<ApiError>()));
+    // 순차 배포 중 확장 필드 없는 응답으로는 공유 관계를 대사할 수 없다.
+    final expanded = row;
+    row = {...taskItem(), "version": 2};
+    final legacy = await repo.list(
+      page: 0,
+      status: TaskStatusFilter.all,
+      officeId: 3,
+      cancel: CancelToken(),
+    );
+    await expectLater(
+      repo.assignment(legacy.items.single, owner, CancelToken()),
+      throwsA(isA<ApiError>()),
+    );
+    row = {...expanded, 'version': 1};
+    final older = await repo.list(
+      page: 0,
+      status: TaskStatusFilter.all,
+      officeId: 3,
+      cancel: CancelToken(),
+    );
+    await expectLater(
+      repo.assignment(older.items.single, owner, CancelToken()),
+      throwsA(isA<ApiError>()),
+    );
+    row = expanded;
     final fresh = await repo.list(
       page: 0,
       status: TaskStatusFilter.all,
@@ -325,6 +351,38 @@ void main() {
     await tap(tester, '담당자 관리');
   }
 
+  testWidgets('퇴사한 공동 담당은 기존 명단에 유지하고 해제를 명시한 경우만 전송한다', (tester) async {
+    attribution['sharedMembers'] = [
+      self,
+      {'membershipId': 70, 'name': null},
+    ];
+    final info = await read();
+    expect(info.allows(AssignmentAction.reassign, {9}), isTrue);
+    expect(info.canRecall, isTrue);
+    expect(info.allows(AssignmentAction.share, {5, 8, 70}), isFalse);
+    server.overrides['PUT $shares'] = (r) {
+      expect(r.data, {
+        'membershipIds': [8],
+        'expectedMembershipIds': [8, 70],
+      });
+      return jsonBody(200, {
+        ...target,
+        'members': [self],
+        'addedMembershipIds': [],
+        'removedMembershipIds': [70],
+      });
+    };
+    await open(tester);
+    await tap(tester, '공동 담당');
+    expect(find.textContaining('현재 선택 불가 · 소속 70'), findsWidgets);
+    expect(server.where('PUT', shares), isEmpty);
+    await tap(tester, '소속 70 공동 담당 해제');
+    await tap(tester, '공동 담당 저장');
+    expect(find.textContaining('해제 · 현재 선택 불가 · 소속 70'), findsOneWidget);
+    await tap(tester, '변경 확정');
+    expect(server.where('PUT', shares), hasLength(1));
+    expect(find.text('담당자 관리'), findsNothing);
+  });
   testWidgets('공동 담당 확인 단계에서 취소·권한 축소 시 전송하지 않는다', (tester) async {
     await open(tester);
     await tap(tester, '공동 담당');

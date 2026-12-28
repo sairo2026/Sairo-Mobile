@@ -155,7 +155,16 @@ class _TaskListScreenState extends State<TaskListScreen> {
     final outcome = await settlement;
     if (!mounted) return;
     final session = SessionScope.maybeOf(context) ?? widget.session;
-    if (session.continuesAccessOf(widget.session)) await _list.reload();
+    if (session.continuesAccessOf(widget.session)) {
+      // 담당자 변경이 실제로 처리되면 '내 업무'에서는 해당 업무가 사라진다.
+      if (widget.repository.needsAssignmentReview(task.taskId)) {
+        setState(() {
+          _mine = false;
+          _status = TaskStatusFilter.all;
+        });
+      }
+      await _list.reload();
+    }
     if (!mounted) return;
     setState(() {
       _checkingWrite = false;

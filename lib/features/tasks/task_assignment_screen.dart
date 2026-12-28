@@ -171,7 +171,10 @@ class _TaskAssignmentScreenState extends State<TaskAssignmentScreen> {
   }
 
   String _label(TaskAssignment info, int id) {
-    final member = info.members[id]!;
+    final member = info.members[id];
+    if (member == null) {
+      return '현재 선택 불가 · 소속 $id';
+    }
     final role = member.role == OfficeRole.owner ? '대표' : '직원';
     return '${member.name} · $role · 소속 $id${id == info.self ? ' (나)' : ''}';
   }
@@ -191,11 +194,12 @@ class _TaskAssignmentScreenState extends State<TaskAssignmentScreen> {
   Widget _editor(TaskAssignment info) {
     final share = _mode == AssignmentAction.share;
     final search = share || _mode == AssignmentAction.reassign;
+    final unavailable = info.shared.where((id) => !info.canShareWith(id));
     final visible = info.members.values
         .where(
           (member) =>
               (share
-                  ? member.role != OfficeRole.deputy
+                  ? info.canShareWith(member.id)
                   : member.id != widget.task.assigneeId) &&
               _query != null &&
               member.name.toLowerCase().contains(_query!),
@@ -274,6 +278,21 @@ class _TaskAssignmentScreenState extends State<TaskAssignmentScreen> {
             ),
             if (share)
               Text('공동 담당 ${_selected.length}/20명 · 목록을 비우면 모두 해제됩니다.'),
+            if (share && unavailable.isNotEmpty) ...[
+              const Text('현재 공동 담당 자격이 없는 구성원이 있습니다. 변경하려면 해제할 소속을 확인해 주세요.'),
+              for (final id in unavailable)
+                CheckboxListTile(
+                  title: Text('소속 $id 공동 담당 해제'),
+                  value: !_selected.contains(id),
+                  onChanged: (remove) => setState(() {
+                    if (remove == true) {
+                      _selected.remove(id);
+                    } else {
+                      _selected.add(id);
+                    }
+                  }),
+                ),
+            ],
             Text('선택 · ${_names(info, _selected)}'),
             if (_query == null)
               const Text('이름 입력 중…')

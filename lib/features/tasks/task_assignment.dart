@@ -3,7 +3,9 @@ part of 'task_api.dart';
 enum AssignmentAction { reassign, recall, share, claim }
 
 class _AssignmentReview {
-  _AssignmentReview(this.officeId);
+  _AssignmentReview(this.officeId, this.requiresLookup, this.version);
+  final bool requiresLookup;
+  final int version;
   final int officeId;
   TaskItem? fresh;
 }
@@ -35,6 +37,8 @@ Set<int> _ids(Json row, String key, {bool objects = false}) {
 bool _same(Set<int> a, Set<int> b) => a.length == b.length && a.containsAll(b);
 
 extension AssignmentRepository on TaskRepository {
+  bool needsAssignmentReview(int id) => _assignmentReviews.containsKey(id);
+
   Future<TaskAssignment> assignment(
     TaskItem task,
     SessionInfo session,
@@ -45,7 +49,10 @@ extension AssignmentRepository on TaskRepository {
     }
     final review = _assignmentReviews[task.taskId];
     if (_updating.contains(task.taskId) ||
-        (review != null && review.fresh != task)) {
+        (review != null &&
+            (review.fresh != task ||
+                task.version! < review.version ||
+                (review.requiresLookup && !task.hasWorkFields)))) {
       throw _stale;
     }
     final me = await myMembership(session, token);
@@ -85,11 +92,7 @@ extension AssignmentRepository on TaskRepository {
             'RECALL',
             'CLAIM',
           }.contains(action) ||
-          (action == null) != (actor == null) ||
-          shares.any(
-            (id) =>
-                !byId.containsKey(id) || byId[id]!.role == OfficeRole.deputy,
-          )) {
+          (action == null) != (actor == null)) {
         throw _stale;
       }
       recall =
@@ -137,6 +140,11 @@ class TaskAssignment {
   bool get needsReview =>
       _review != null && _repo._assignmentReviews[task.taskId] == _review;
 
+  // 승인 명단에서 사라진 공동 담당도 서버의 원래 명단에는 포함된다.
+  // 자동으로 제외하지 않고 사용자가 해제를 선택해야만 변경할 수 있다.
+  bool canShareWith(int id) =>
+      members.containsKey(id) && members[id]!.role != OfficeRole.deputy;
+
   void confirmReview() {
     if (needsReview && _review?.fresh == task) {
       _repo._assignmentReviews.remove(task.taskId);
@@ -159,7 +167,7 @@ class TaskAssignment {
         task.hasWorkFields &&
             selected.length <= 20 &&
             !_same(selected, shared) &&
-            selected.every((id) => members[id]!.role != OfficeRole.deputy),
+            selected.every(canShareWith),
     };
   }
 
@@ -263,7 +271,11 @@ class TaskAssignment {
       }
     } catch (error) {
       if (error is! ApiError || error.isWriteOutcomeUnknown) {
-        _repo._assignmentReviews[id] = _AssignmentReview(task.officeId!);
+        _repo._assignmentReviews[id] = _AssignmentReview(
+          task.officeId!,
+          task.hasWorkFields,
+          version,
+        );
       }
       rethrow;
     } finally {

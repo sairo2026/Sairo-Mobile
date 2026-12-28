@@ -7,6 +7,7 @@ import '../features/auth/auth_repository.dart';
 import '../features/auth/login_screen.dart';
 import '../features/auth/session_info.dart';
 import '../features/shell/app_shell.dart';
+import '../features/version/version_gate.dart';
 import 'theme.dart';
 
 /// 서버 주소. 빌드할 때 `--dart-define=API_BASE_URL=...`로 넣는다(저장소에는 두지 않는다).
@@ -17,7 +18,9 @@ const maxTextScale = 1.5;
 
 class SairoApp extends StatelessWidget {
   /// [client]가 없으면(서버 주소가 없거나 https가 아닌 빌드) 요청을 만들지 않고 안내 화면만 보인다.
-  const SairoApp({super.key, this.client});
+  const SairoApp({super.key, this.client, this.checkVersion = false});
+
+  final bool checkVersion;
 
   final ApiClient? client;
 
@@ -33,7 +36,11 @@ class SairoApp extends StatelessWidget {
         maxScaleFactor: maxTextScale,
         child: child ?? const SizedBox.shrink(),
       ),
-      home: api == null ? const _ConfigMissingScreen() : AuthGate(client: api),
+      home: api == null
+          ? const _ConfigMissingScreen()
+          : checkVersion
+          ? VersionGate(client: api, child: AuthGate(client: api))
+          : AuthGate(client: api),
     );
   }
 }

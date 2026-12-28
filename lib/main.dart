@@ -8,6 +8,7 @@ export 'app/app.dart' show SairoApp;
 void main() {
   runApp(
     SairoApp(
+      checkVersion: true,
       client: isAllowedBaseUrl(apiBaseUrl) ? ApiClient(baseUrl: apiBaseUrl) : null,
     ),
   );

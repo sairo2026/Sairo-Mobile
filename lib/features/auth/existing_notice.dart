@@ -26,9 +26,11 @@ class ExistingNotice extends StatefulWidget {
     super.key,
     required this.client,
     required this.onClose,
+    required this.onConfirmed,
   });
   final ApiClient client;
   final VoidCallback onClose;
+  final VoidCallback onConfirmed;
   @override
   State<ExistingNotice> createState() => _ExistingNoticeState();
 }
@@ -52,7 +54,7 @@ class _ExistingNoticeState extends State<ExistingNotice> {
       );
       if (!mounted || generation != widget.client.sessionGeneration) return;
       if (!reqBool(asObject(status.data), 'legalNoticePending')) {
-        widget.onClose();
+        widget.onConfirmed();
         return;
       }
       final catalog = await widget.client.send(
@@ -106,7 +108,7 @@ class _ExistingNoticeState extends State<ExistingNotice> {
       }
       reqBool(json, 'alreadyConfirmed');
       reqInstant(json, 'confirmedAt');
-      widget.onClose();
+      widget.onConfirmed();
     } on RequestCancelledException {
       return;
     } on ApiError catch (error) {

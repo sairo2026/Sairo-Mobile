@@ -13,12 +13,14 @@ class MoreScreen extends StatelessWidget {
     required this.onSignOut,
     this.onOpenNotifications,
     this.onOpenRecord,
+    this.onOpenOffice,
   });
 
   final SessionInfo session;
   final bool signingOut;
   final VoidCallback onSignOut;
   final VoidCallback? onOpenNotifications;
+  final VoidCallback? onOpenOffice;
   final ValueChanged<RecordKind>? onOpenRecord;
 
   @override
@@ -57,6 +59,17 @@ class MoreScreen extends StatelessWidget {
                     trailing: const Icon(Icons.chevron_right),
                     onTap: signingOut ? null : () => onOpenRecord!(kind),
                   ),
+            if (onOpenOffice != null)
+              ListTile(
+                leading: const Icon(Icons.business_outlined),
+                title: Text(
+                  session.role == OfficeRole.owner
+                      ? '직원 참여 관리'
+                      : '사무소 참여·신청 내역',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: signingOut ? null : onOpenOffice,
+              ),
             if (onOpenNotifications != null) ...[
               ListTile(
                 leading: const Icon(Icons.notifications_outlined),

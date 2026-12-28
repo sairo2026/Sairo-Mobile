@@ -44,7 +44,8 @@ class TeamAccess {
       if (reply.statusCode == 403) return _refused;
       if (reply.statusCode != 303) return '접속 상태를 확인하지 못했습니다. 팀에 개방 상태를 확인하세요.';
       final cookies = reply.headers['set-cookie'] ?? const <String>[];
-      if (reply.headers.value('location') != '/login' || cookies.length != 1) {
+      if (reply.headers.value('location') != '/_team/seat' ||
+          cookies.length != 1) {
         return _refused;
       }
       final cookie = Cookie.fromSetCookieValue(cookies.single);
@@ -57,6 +58,28 @@ class TeamAccess {
           (cookie.maxAge ?? 0) <= 0 ||
           (cookie.maxAge ?? 0) > 28800 ||
           !RegExp(r'^[a-zA-Z0-9_-]{32,100}$').hasMatch(cookie.value)) {
+        return _refused;
+      }
+      // The seat page also serves operators and contains private credentials.
+      // Probe only the product's read-only member endpoint, never the seat HTML.
+      final member = await _gate.get<String>(
+        '$trialOrigin/api/me',
+        options: Options(
+          headers: {
+            'Origin': trialOrigin,
+            'cookie': '$_name=${cookie.value}',
+            'Accept': 'application/json',
+          },
+          responseType: ResponseType.plain,
+          followRedirects: false,
+          validateStatus: (_) => true,
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      if (member.statusCode != 401 ||
+          !(member.headers.value('content-type') ?? '').toLowerCase().contains(
+            'json',
+          )) {
         return _refused;
       }
       _cookie = cookie.value;

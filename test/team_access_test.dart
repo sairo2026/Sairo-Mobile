@@ -30,7 +30,7 @@ const _cookie =
     '__Host-sairoTeam=$_example; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=28800';
 ResponseBody _reply({
   String cookie = _cookie,
-  String to = '/login',
+  String to = '/_team/seat',
   int status = 303,
 }) => ResponseBody.fromString(
   '',
@@ -44,14 +44,40 @@ Dio _client(_Adapter adapter) =>
     Dio(BaseOptions(baseUrl: trialOrigin, validateStatus: (_) => true))
       ..httpClientAdapter = adapter;
 
+ResponseBody _memberGate(RequestOptions req) {
+  if (req.uri.path == '/api/me') {
+    return ResponseBody.fromString(
+      '{}',
+      401,
+      headers: {
+        'content-type': ['application/json'],
+      },
+    );
+  }
+  return _reply();
+}
+
 void main() {
+  test('공용 좌석 경로 이후 운영자 권한은 차단하고 암호가 든 HTML을 요청하지 않는다', () async {
+    final gate = _Adapter(
+      (req) => req.uri.path == '/api/me'
+          ? ResponseBody.fromString('', 403)
+          : _reply(),
+    );
+    final access = TeamAccess(transport: _client(gate));
+    expect(await access.enter(_example), isNotNull);
+    expect(gate.requests.map((r) => r.uri.path), ['/_team/login', '/api/me']);
+    expect(() => access.createClient(() {}), throwsStateError);
+    access.dispose();
+  });
+
   test('접속 코드와 제품 쿠키를 분리하고 대상과 리다이렉트를 제한한다', () async {
-    final gate = _Adapter((_) => _reply());
+    final gate = _Adapter(_memberGate);
     final access = TeamAccess(transport: _client(gate));
     expect(await access.enter(_example), isNull);
-    expect(gate.requests.single.uri.toString(), '$trialOrigin/_team/login');
-    expect(gate.requests.single.followRedirects, isFalse);
-    expect(gate.requests.single.headers['Origin'], trialOrigin);
+    expect(gate.requests.first.uri.toString(), '$trialOrigin/_team/login');
+    expect(gate.requests.first.followRedirects, isFalse);
+    expect(gate.requests.first.headers['Origin'], trialOrigin);
     final api = _Adapter((_) => ResponseBody.fromString('{}', 200));
     final client = access.createClient(
       () => fail('unexpected expiry'),
@@ -103,7 +129,7 @@ void main() {
   });
 
   test('게이트 만료 시 제품 요청을 반복하지 않는다', () async {
-    final access = TeamAccess(transport: _client(_Adapter((_) => _reply())));
+    final access = TeamAccess(transport: _client(_Adapter(_memberGate)));
     await access.enter(_example);
     var expired = 0;
     final api = _Adapter((_) => ResponseBody.fromString('', 401));

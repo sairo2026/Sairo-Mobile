@@ -250,6 +250,7 @@ void main() {
       await openApp(tester);
       expect(find.text(item['body']!), findsOneWidget);
       expect(server.where('POST', submit), isEmpty);
+      server.context['legalNoticePending'] = false;
       await tester.tap(find.text('확인'));
       await settle(tester);
       final request = server.where('POST', submit).single;
@@ -258,6 +259,8 @@ void main() {
         for (final key in ['routeCode', 'itemCode', 'version', 'contentHash']) key: item[key],
       });
       expect(navLabel('홈'), findsOneWidget);
+      await openTab(tester, '더보기');
+      expect(find.text('직원 참여 관리'), findsOneWidget);
     });
 
     testWidgets('문구가 다를 때는 서버에 확인을 보내지 않는다', (tester) async {
@@ -269,6 +272,8 @@ void main() {
       expect(find.text('변경된 본문'), findsNothing);
       await tester.tap(find.text('나중에 다시 확인'));
       await settle(tester);
+      await openTab(tester, '더보기');
+      expect(find.text('직원 참여 관리'), findsNothing);
       expect(server.where('POST', submit), isEmpty);
       expect(navLabel('홈'), findsOneWidget);
     });

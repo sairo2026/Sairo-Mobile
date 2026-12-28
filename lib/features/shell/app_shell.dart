@@ -12,6 +12,7 @@ import '../home/calendar_screen.dart';
 import '../home/home_summary.dart';
 import '../notifications/notification_api.dart';
 import '../notifications/notification_screen.dart';
+import '../office/office_screen.dart';
 import '../properties/property_api.dart';
 import '../properties/property_list_screen.dart';
 import '../records/record_api.dart';
@@ -70,7 +71,14 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  bool _noticed = false;
+  int? _noticeClosedIn;
+
+  void _closeNotice({required bool confirmed}) {
+    if (widget.controller.status != AuthStatus.signedIn) return;
+    setState(() => _noticeClosedIn = widget.client.sessionGeneration);
+    // 확인 성공과 보류를 구분한다. 권한 변경은 새 서버 응답으로만 적용한다.
+    if (confirmed) widget.controller.retryLoad();
+  }
   final _navigatorKey = GlobalKey<NavigatorState>();
   late final ValueNotifier<SessionInfo> _session = ValueNotifier(
     widget.session,
@@ -80,7 +88,6 @@ class _AppShellState extends State<AppShell> {
   void didUpdateWidget(AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.session, widget.session)) {
-      _noticed = false;
       _session.value = widget.session;
     }
   }
@@ -96,11 +103,12 @@ class _AppShellState extends State<AppShell> {
     if (widget.session.legalNoticePending &&
         widget.session.identityKnown &&
         !widget.session.reconsentRequired &&
-        !_noticed) {
+        _noticeClosedIn != widget.client.sessionGeneration) {
       return ExistingNotice(
         key: ObjectKey(widget.session),
         client: widget.client,
-        onClose: () => setState(() => _noticed = true),
+        onClose: () => _closeNotice(confirmed: false),
+        onConfirmed: () => _closeNotice(confirmed: true),
       );
     }
     return SessionScope(
@@ -181,6 +189,26 @@ class _TabsScaffoldState extends State<_TabsScaffold> {
     );
   }
 
+  bool get _interactive =>
+      widget.controller.status == AuthStatus.signedIn &&
+      !widget.controller.busy &&
+      ModalRoute.of(context)?.isCurrent == true;
+
+  void _openOffice() {
+    final session = widget.session;
+    if (!_interactive || !OfficeScreen.allowed(session)) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => OfficeScreen(session: session, client: widget.client),
+      ),
+    );
+  }
+
+  void _refreshAccess() {
+    if (!_interactive) return;
+    widget.controller.retryLoad();
+  }
+
   void _openRecord(RecordKind kind) {
     final session=widget.session;
     if (widget.controller.busy || !kind.allowed(session)) {
@@ -209,6 +237,8 @@ class _TabsScaffoldState extends State<_TabsScaffold> {
       repository: _home,
       onOpenTasks: _openTasks,
       onOpenCalendar: _openCalendar,
+      onOpenOffice: OfficeScreen.allowed(widget.session) ? _openOffice : null,
+      onRefreshAccess: _refreshAccess,
     ),
     ShellTab.properties => PropertyListScreen(
       repository: _properties,
@@ -225,6 +255,7 @@ class _TabsScaffoldState extends State<_TabsScaffold> {
         session: widget.session,
         signingOut: widget.controller.busy,
         onSignOut: widget.controller.signOut,
+        onOpenOffice: OfficeScreen.allowed(widget.session) ? _openOffice : null,
         onOpenRecord: _openRecord,
         onOpenNotifications: widget.session.canViewBusinessData
             ? _openNotifications

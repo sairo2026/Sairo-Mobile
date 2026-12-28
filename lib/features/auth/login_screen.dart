@@ -5,6 +5,8 @@ import '../../core/api_error.dart';
 import '../../core/error_messages.dart';
 import '../../core/widgets/status_views.dart';
 import 'auth_controller.dart';
+import 'email_entry_api.dart';
+import 'email_entry_screen.dart';
 
 const loginMismatchLead = '이메일 또는 비밀번호가 맞지 않습니다.';
 const _lockNoticeFallback = '5회 불일치 시 15분 뒤 다시 시도할 수 있습니다.';
@@ -12,8 +14,7 @@ const sessionExpiredNoticeCopy = '로그인 시간이 지나 로그아웃되었�
 const _loginOverrides = <String, String>{
   'FORBIDDEN': '로그인 요청을 확인하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.',
 };
-const loggedOutLocallyOnlyCopy =
-    '서버에서 로그아웃을 확인하지 못했지만 이 기기에서는 로그아웃했습니다.';
+const loggedOutLocallyOnlyCopy = '서버에서 로그아웃을 확인하지 못했지만 이 기기에서는 로그아웃했습니다.';
 
 /// 이메일·비밀번호 로그인 화면.
 class LoginScreen extends StatefulWidget {
@@ -30,6 +31,8 @@ class _LoginScreenState extends State<LoginScreen> {
   final _password = TextEditingController();
   final _passwordFocus = FocusNode();
   bool _showPassword = false;
+  EmailFlow? _entry;
+  String? _entryResult;
   String? _emailError;
   String? _passwordError;
   ErrorCopy? _failure;
@@ -55,8 +58,8 @@ class _LoginScreenState extends State<LoginScreen> {
       _emailError = email.isEmpty
           ? '이메일을 입력해 주세요.'
           : !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)
-              ? '이메일 주소를 올바르게 입력해 주세요.'
-              : null;
+          ? '이메일 주소를 올바르게 입력해 주세요.'
+          : null;
       _passwordError = _password.text.isEmpty ? '비밀번호를 입력해 주세요.' : null;
     });
     return _emailError == null && _passwordError == null;
@@ -81,6 +84,27 @@ class _LoginScreenState extends State<LoginScreen> {
     });
   }
 
+  void _startEntry(EmailFlow flow) {
+    if (widget.controller.busy ||
+        widget.controller.status != AuthStatus.signedOut ||
+        (flow == EmailFlow.signup &&
+            widget.controller.suspendedSession != null)) {
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    _email.clear();
+    _password.clear();
+    setState(() {
+      _showPassword = false;
+      _failure = null;
+      _failureExtra = null;
+      _passwordError = null;
+      _emailError = null;
+      _entryResult = null;
+      _entry = flow;
+    });
+  }
+
   String? _extraLine(ApiError error) {
     if (error.code != 'INVALID_CREDENTIALS') {
       return null;
@@ -100,11 +124,26 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final notice = switch (controller.notice) {
-      SignedOutNotice.sessionExpired => sessionExpiredNoticeCopy,
-      SignedOutNotice.loggedOutLocallyOnly => loggedOutLocallyOnlyCopy,
-      null => null,
-    };
+    final flow = _entry;
+    if (flow != null && controller.status == AuthStatus.signedOut) {
+      return EmailEntryScreen(
+        controller: controller,
+        flow: flow,
+        onExit: (result) => setState(() {
+          _entry = null;
+          _entryResult = result;
+        }),
+      );
+    }
+    final notice =
+        _entryResult ??
+        switch (controller.notice) {
+          SignedOutNotice.signupUnknown =>
+            '가입 결과가 미확정입니다. 같은 계정으로 먼저 로그인해 확인해 주세요.',
+          SignedOutNotice.sessionExpired => sessionExpiredNoticeCopy,
+          SignedOutNotice.loggedOutLocallyOnly => loggedOutLocallyOnlyCopy,
+          null => null,
+        };
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -124,7 +163,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       header: true,
                       child: Text(
                         '사이로',
-                        style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                        style: Theme.of(context).textTheme.headlineMedium
+                            ?.copyWith(
                               color: SairoColors.primary,
                               fontWeight: FontWeight.w700,
                             ),
@@ -205,10 +245,33 @@ class _LoginScreenState extends State<LoginScreen> {
                               label: '로그인하는 중',
                               child: const SizedBox.square(
                                 dimension: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               ),
                             )
                           : const Text('로그인하기'),
+                    ),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 12,
+                      children: [
+                        if (controller.suspendedSession == null)
+                          TextButton(
+                            key: const Key('signup-start'),
+                            onPressed: controller.busy
+                                ? null
+                                : () => _startEntry(EmailFlow.signup),
+                            child: const Text('이메일 가입'),
+                          ),
+                        TextButton(
+                          key: const Key('password-start'),
+                          onPressed: controller.busy
+                              ? null
+                              : () => _startEntry(EmailFlow.reset),
+                          child: const Text('비밀번호 찾기'),
+                        ),
+                      ],
                     ),
                   ],
                 ),

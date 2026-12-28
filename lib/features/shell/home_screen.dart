@@ -43,7 +43,7 @@ class AccessNotice {
       AccessCondition.preVerification => const AccessNotice(
           '사무소 설정이 필요합니다',
           '사무소를 만들거나 참여 요청을 마쳐야 업무를 시작할 수 있습니다.',
-          webNote: '사무소 만들기와 참여 요청은 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.',
+          webNote: '대표의 사무소 등록은 사이로 웹(PC·모바일 브라우저)에서 신청해 주세요.',
         ),
       // 서버는 이 상태(소속 전)에서 role·roleGroup을 내리지 않는다(null). 신청자 본인이라 역할과 무관하게 안내한다.
       AccessCondition.officeUnderReview => const AccessNotice(
@@ -111,11 +111,15 @@ class HomeScreen extends StatefulWidget {
     required this.repository,
     required this.onOpenTasks,
     required this.onOpenCalendar,
+    this.onOpenOffice,
+    this.onRefreshAccess,
   });
 
   final SessionInfo session;
   final HomeRepository repository;
   final VoidCallback onOpenCalendar;
+  final VoidCallback? onOpenOffice;
+  final VoidCallback? onRefreshAccess;
   final VoidCallback onOpenTasks;
 
   @override
@@ -190,6 +194,13 @@ class _HomeScreenState extends State<HomeScreen> {
               if (!businessData || session.isReadOnlyOffice) ...[
                 const SizedBox(height: 16),
                 _NoticeCard(notice: AccessNotice.of(session)),
+                if (!businessData && widget.onOpenOffice != null) ...[
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: widget.onOpenOffice,
+                    child: const Text('사무소 참여·신청 내역'),
+                  ),
+                ],
               ],
               if (businessData) ...[
                 const SizedBox(height: 16),
@@ -208,6 +219,12 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               if (session.roleLabel != null)
                 InfoRow(label: '역할', value: session.roleLabel!),
+              if (widget.onRefreshAccess != null)
+                TextButton.icon(
+                  onPressed: widget.onRefreshAccess,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('접근 상태 새로 확인'),
+                ),
             ],
           ),
         ),

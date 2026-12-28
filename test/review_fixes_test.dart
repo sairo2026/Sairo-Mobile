@@ -327,7 +327,7 @@ void main() {
           condition: AccessCondition.preVerification,
           group: g,
           title: '사무소 설정이 필요합니다',
-          web: '사무소 만들기와 참여 요청은 사이로 웹(PC·모바일 브라우저)에서 할 수 있습니다.',
+          web: '대표의 사무소 등록은 사이로 웹(PC·모바일 브라우저)에서 신청해 주세요.',
           extra: null,
           reason: null,
           removal: null,

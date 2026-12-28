@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/api_client.dart';
 import '../../core/api_error.dart';
 import 'auth_repository.dart';
+import 'email_entry_api.dart';
 import 'session_info.dart';
 
 enum AuthStatus {
@@ -18,7 +19,7 @@ enum AuthStatus {
 }
 
 /// 로그인 화면 위에 보이는 한 줄 안내.
-enum SignedOutNotice { sessionExpired, loggedOutLocallyOnly }
+enum SignedOutNotice { sessionExpired, loggedOutLocallyOnly, signupUnknown }
 
 /// 로그인 상태를 들고 화면을 바꾸는 중심. 비밀번호와 토큰은 어디에도 저장하지 않는다.
 /// 세션 쿠키는 [ApiClient]의 메모리 쿠키 저장소에만 있어 앱을 다시 열면 다시 로그인해야 한다.
@@ -139,6 +140,44 @@ class AuthController extends ChangeNotifier {
     _set(AuthStatus.restoring);
     await _loadSession(afterLogin: true);
     return null;
+  }
+
+  EmailEntryApi openEmailEntry() {
+    if (_disposed || _busy || _status != AuthStatus.signedOut) {
+      throw const RequestCancelledException();
+    }
+    return EmailEntryApi(_client);
+  }
+
+  /// 가입 완료 후 서버가 발급한 세션만 다시 읽는다. 응답을 잃어도 가입을 반복하지 않는다.
+  Future<void> readSignupSession({required bool uncertain}) async {
+    if (_disposed ||
+        _busy ||
+        _status != AuthStatus.signedOut ||
+        _suspended != null) {
+      return;
+    }
+    _lastEmail = '';
+    _notice = uncertain ? SignedOutNotice.signupUnknown : null;
+    _client.startNewSession();
+    _set(AuthStatus.restoring);
+    await _loadSession(afterLogin: !uncertain);
+  }
+
+  /// 비밀번호 변경은 이전의 모든 기기 세션을 끝낸다. 만료 전 화면도 이어 쓰지 않는다.
+  Future<void> resetLocalLogin() async {
+    if (_disposed || _busy || _status != AuthStatus.signedOut) {
+      return;
+    }
+    _generation++;
+    _client.startNewSession();
+    _lastEmail = '';
+    _notice = null;
+    _suspended = null;
+    await _repository.clearLocalSession();
+    if (!_disposed) {
+      notifyListeners();
+    }
   }
 
   void _onExpired(int requestGeneration) {

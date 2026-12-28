@@ -31,6 +31,8 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
   late final PagedList<PropertySummary> _list = PagedList(
     fetch: (token, cancel) => widget.repository.list(
       keyword: _keyword,
+      officeId: _officeId,
+      scope: _scope,
       cursor: token,
       cancel: cancel,
     ),
@@ -38,10 +40,32 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
   );
   String _keyword = '';
 
+  PropertySearchScope _scope = PropertySearchScope.all;
+  bool _editing = false;
+  int? _officeId;
+  String? _accessKey;
+
   @override
-  void initState() {
-    super.initState();
-    _list.reload();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final session = SessionScope.maybeOf(context);
+    final key = session?.accessKey ?? 'standalone';
+    if (key == _accessKey) return;
+    _accessKey = key;
+    _scope = PropertySearchScope.all;
+    _officeId = session?.officeId;
+    _editing = false;
+    _keyword = '';
+    if (lacksPropertyAndCustomerAccess(context)) {
+      _list.invalidate();
+    } else {
+      _list.reload();
+    }
+  }
+
+  void _pending() {
+    setState(() => _editing = true);
+    _list.invalidate();
   }
 
   @override
@@ -51,7 +75,11 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
   }
 
   void _search(String keyword) {
-    setState(() => _keyword = keyword);
+    if (lacksPropertyAndCustomerAccess(context)) return;
+    setState(() {
+      _editing = false;
+      _keyword = keyword;
+    });
     _list.reload();
   }
 
@@ -71,13 +99,15 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
     final active = SessionScope.maybeOf(context);
     if (active == null || !active.continuesAccessOf(session)) return;
     if (id == null) {
-      _list.reload();
+      if (!_editing) _list.reload();
       return;
     }
     await _open(id);
   }
 
   Future<void> _open(int propertyId) async {
+    final openedWith = _accessKey;
+    if (lacksPropertyAndCustomerAccess(context)) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => PropertyDetailScreen(
@@ -87,7 +117,12 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
         ),
       ),
     );
-    if (mounted && !lacksPropertyAndCustomerAccess(context)) _list.reload();
+    if (mounted &&
+        !_editing &&
+        _accessKey == openedWith &&
+        !lacksPropertyAndCustomerAccess(context)) {
+      _list.reload();
+    }
   }
 
   @override
@@ -95,7 +130,7 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
     if (lacksPropertyAndCustomerAccess(context)) {
       return const NoAccessScreen(title: '매물');
     }
-    final searching = _keyword.isNotEmpty;
+    final searching = _keyword.isNotEmpty || _scope != PropertySearchScope.all;
     return Scaffold(
       appBar: AppBar(
         title: const Text('매물'),
@@ -108,20 +143,51 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
         child: Column(
           children: [
             DebouncedSearchField(
+              key: ValueKey(_accessKey),
+              onPending: _pending,
               label: '매물 검색',
               hint: '매물명, 주소 또는 연결 고객명을 입력해 주세요.',
               onSearch: _search,
             ),
-            Expanded(
-              child: PagedListBody<PropertySummary>(
-                list: _list,
-                emptyTitle: searching ? '조건에 맞는 매물이 없습니다.' : '등록된 매물이 없습니다.',
-                emptyBody: searching ? '검색어를 바꿔 다시 찾아 보세요.' : null,
-                itemBuilder: (context, property) => _PropertyCard(
-                  property: property,
-                  onTap: () => _open(property.propertyId),
-                ),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  for (final scope in PropertySearchScope.values)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(scope.label),
+                        selected: scope == _scope,
+                        onSelected: (_) {
+                          if (scope == _scope) return;
+                          setState(() => _scope = scope);
+                          if (!_editing) {
+                            _list.reload();
+                          }
+                        },
+                      ),
+                    ),
+                ],
               ),
+            ),
+            Expanded(
+              child: _editing
+                  ? const Center(child: Text('검색어를 입력하고 있습니다.'))
+                  : PagedListBody<PropertySummary>(
+                      list: _list,
+                      emptyTitle: searching
+                          ? '조건에 맞는 매물이 없습니다.'
+                          : '등록된 매물이 없습니다.',
+                      emptyBody: searching ? '검색어를 바꿔 다시 찾아 보세요.' : null,
+                      itemBuilder: (context, property) => _PropertyCard(
+                        property: property,
+                        onTap: () {
+                          if (!_editing) _open(property.propertyId);
+                        },
+                      ),
+                    ),
             ),
           ],
         ),

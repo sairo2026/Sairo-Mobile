@@ -193,6 +193,7 @@ class CustomerRepository {
   /// 검색어는 URL이 아니라 요청 본문(`criteria`)으로만 보낸다. [cursor]가 있으면 `page`는 보내지 않는다.
   Future<PageResult<CustomerSummary>> list({
     required String keyword,
+    int? officeId,
     String? cursor,
     required CancelToken cancel,
   }) async {
@@ -200,6 +201,7 @@ class CustomerRepository {
     final response = await _client.send(
       'POST',
       '/api/customers/slice',
+      requireXsrf:true,
       data: {
         'criteria': {if (trimmed.isNotEmpty) 'keyword': trimmed},
         'size': pageSize,
@@ -207,6 +209,7 @@ class CustomerRepository {
       },
       cancelToken: cancel,
     );
+    verifySliceOffice(response.data,officeId);
     return parseCustomerSlice(response.data);
   }
 

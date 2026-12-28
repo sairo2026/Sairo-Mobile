@@ -34,6 +34,18 @@ PageResult<T> parseSlicePage<T>(Object? body, T Function(Object? item) map) {
   return PageResult(items: items, hasNext: hasNext, nextToken: next);
 }
 
+/// 첫 페이지와 이어 읽기 모두 응답 전체의 소속을 확인한 뒤에만 개인정보를 표시한다.
+void verifySliceOffice(Object? raw, int? officeId) {
+  if (officeId == null) return;
+  final rows = asObject(raw)['items'];
+  if (rows is! List) throw ApiError.contract();
+  for (final row in rows) {
+    final office = asObject(row)['officeId'];
+    if (office is! int || office != officeId) {
+      throw const ApiError(statusCode: 403, code: 'FORBIDDEN', message: '');
+    }
+  }
+}
 
 /// [token]이 null이면 첫 쪽이다. 같은 조건으로 이어 읽을 때만 이전 결과의 nextToken을 넘긴다.
 typedef PageFetcher<T> = Future<PageResult<T>> Function(
@@ -114,15 +126,32 @@ class PagedList<T> extends ChangeNotifier {
     if (error is! ApiError || error.statusCode != 403) {
       return false;
     }
+    _clearPage();
+    _error = error;
+    return true;
+  }
+
+  void _clearPage() {
     _items = <T>[];
     _loaded = false;
     _hasNext = false;
     _nextToken = null;
     _total = null;
+    _error = null;
     _refreshError = null;
     _moreError = null;
-    _error = error;
-    return true;
+  }
+
+  /// 검색어가 바뀐 순간 이전 페이지와 요청을 폐기한다. 다음 검색은 입력이 끝나면 시작한다.
+  void invalidate() {
+    if (_disposed) return;
+    _generation++;
+    _cancelRequests();
+    _clearPage();
+    _loading = false;
+    _loadingMore = false;
+    _refreshing = false;
+    _notify();
   }
 
   Future<void> _start({required bool keepItems}) async {
@@ -135,11 +164,7 @@ class PagedList<T> extends ChangeNotifier {
     if (keepItems) {
       _refreshing = true;
     } else {
-      _items = <T>[];
-      _loaded = false;
-      _hasNext = false;
-      _nextToken = null;
-      _total = null;
+      _clearPage();
       _loading = true;
       _refreshing = false;
     }

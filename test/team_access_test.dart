@@ -37,7 +37,10 @@ ResponseBody _reply({
   status,
   headers: {
     'location': [to],
-    'set-cookie': [cookie],
+    'set-cookie': [
+      'XSRF-TOKEN=; Path=/; Secure; Max-Age=0; SameSite=Strict',
+      cookie,
+    ],
   },
 );
 Dio _client(_Adapter adapter) =>
@@ -58,6 +61,22 @@ ResponseBody _memberGate(RequestOptions req) {
 }
 
 void main() {
+  test('서로 다른 팀 세션 쿠키가 중복되면 차단한다', () async {
+    final gate = _Adapter(
+      (_) => ResponseBody.fromString(
+        '',
+        303,
+        headers: {
+          'location': ['/_team/seat'],
+          'set-cookie': [_cookie, _cookie.replaceAll('dummy-', 'other-')],
+        },
+      ),
+    );
+    final access = TeamAccess(transport: _client(gate));
+    expect(await access.enter(_example), isNotNull);
+    expect(gate.requests, hasLength(1));
+    access.dispose();
+  });
   test('회원 확인에서 한 번만 내려오는 XSRF로 첫 로그인 요청을 보호한다', () async {
     final gate = _Adapter(
       (req) => req.uri.path == '/api/me'

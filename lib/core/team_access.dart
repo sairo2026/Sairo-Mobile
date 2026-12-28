@@ -46,7 +46,11 @@ class TeamAccess {
       if (reply.statusCode == 410) return '시험 기간이 끝났습니다. 팀에 확인하세요.';
       if (reply.statusCode == 403) return _refused;
       if (reply.statusCode != 303) return '접속 상태를 확인하지 못했습니다. 팀에 개방 상태를 확인하세요.';
-      final cookies = reply.headers['set-cookie'] ?? const <String>[];
+      // The gateway also clears a previous product XSRF cookie at entry.
+      // Admit exactly one host-scoped team cookie. Never forward other values.
+      final cookies = (reply.headers['set-cookie'] ?? const <String>[])
+          .where((line) => line.startsWith('$_name='))
+          .toList();
       if (reply.headers.value('location') != '/_team/seat' ||
           cookies.length != 1) {
         return _refused;

@@ -105,6 +105,10 @@ class TaskItem {
         'shared',
         'claimed',
         'assignedByMembershipId',
+        'assignedByName',
+        'assignedAt',
+        'originMembershipId',
+        'originName',
       ].any(json.containsKey),
     );
   }

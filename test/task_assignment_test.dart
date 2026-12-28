@@ -134,6 +134,18 @@ void main() {
     ]) {
       expect(TaskItem.fromJson({...row, ...change}).canAssign(owner), isFalse);
     }
+    for (final key in [
+      'assignedByMembershipId',
+      'assignedByName',
+      'assignedAt',
+      'originMembershipId',
+      'originName',
+    ]) {
+      expect(
+        TaskItem.fromJson({...taskItem(), key: null}).canAssign(owner),
+        isFalse,
+      );
+    }
     active.value = deputy;
     await expectLater(read(), throwsA(isA<ApiError>()));
     expect(server.requests, isEmpty);
@@ -351,7 +363,7 @@ void main() {
     await tap(tester, '담당자 관리');
   }
 
-  testWidgets('퇴사한 공동 담당은 기존 명단에 유지하고 해제를 명시한 경우만 전송한다', (tester) async {
+  test('승인 명단에서 빠진 공동 담당이 있어도 재배정과 회수를 할 수 있다', () async {
     attribution['sharedMembers'] = [
       self,
       {'membershipId': 70, 'name': null},
@@ -360,6 +372,13 @@ void main() {
     expect(info.allows(AssignmentAction.reassign, {9}), isTrue);
     expect(info.canRecall, isTrue);
     expect(info.allows(AssignmentAction.share, {5, 8, 70}), isFalse);
+  });
+
+  testWidgets('퇴사한 공동 담당은 기존 명단에 유지하고 해제를 명시한 경우만 전송한다', (tester) async {
+    attribution['sharedMembers'] = [
+      self,
+      {'membershipId': 70, 'name': null},
+    ];
     server.overrides['PUT $shares'] = (r) {
       expect(r.data, {
         'membershipIds': [8],

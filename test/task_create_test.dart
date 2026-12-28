@@ -273,4 +273,92 @@ void main() {
     expect(save, findsNothing);
     expect(server.where('POST', path), isEmpty);
   });
+  test('26번째 일치 업무를 받기 전과 추가 조회 실패 중에는 미확정 잠금을 유지한다', () async {
+    server.overrides['POST $path'] = (_) =>
+        jsonBody(503, errorBody('SERVICE_UNAVAILABLE'));
+    await expectLater(
+      repo.createTask(
+        draft: draft,
+        session: session(),
+        self: self,
+        cancel: CancelToken(),
+      ),
+      throwsA(isA<ApiError>()),
+    );
+    var fail = true;
+    server.overrides['GET $path'] = (request) {
+      final page = request.queryParameters['page'] as int;
+      if (page == 1 && fail) {
+        return jsonBody(503, errorBody('SERVICE_UNAVAILABLE'));
+      }
+      return jsonBody(200, {
+        'page': page,
+        'size': 25,
+        'totalElements': 26,
+        'items': [
+          if (page == 0)
+            for (int i = 1; i <= 25; i++) {...taskItem(), 'taskId': i}
+          else
+            {...taskItem(), ...draft.data, 'taskId': 26},
+        ],
+      });
+    };
+    Future<void> read(int page) async {
+      await repo.list(
+        page: page,
+        status: TaskStatusFilter.all,
+        officeId: 3,
+        cancel: CancelToken(),
+      );
+    }
+
+    await read(0);
+    expect(repo.canConfirmCreateReview, isFalse);
+    repo.confirmCreateReview();
+    expect(repo.needsCreateReview, isTrue);
+    await expectLater(read(1), throwsA(isA<ApiError>()));
+    expect(repo.canConfirmCreateReview, isFalse);
+    fail = false;
+    await read(1);
+    expect(repo.canConfirmCreateReview, isTrue);
+    expect(repo.matchingTasks, 1);
+    repo.confirmCreateReview();
+    expect(repo.needsCreateReview, isFalse);
+    expect(server.where('POST', path), hasLength(1));
+  });
+
+  test('전체 수와 불일치하는 빈 쪽과 중복 업무는 확인을 허용하지 않는다', () async {
+    server.overrides['POST $path'] = (_) =>
+        jsonBody(503, errorBody('SERVICE_UNAVAILABLE'));
+    await expectLater(
+      repo.createTask(
+        draft: draft,
+        session: session(),
+        self: self,
+        cancel: CancelToken(),
+      ),
+      throwsA(isA<ApiError>()),
+    );
+    for (final items in [
+      [],
+      [taskItem(), taskItem()],
+    ]) {
+      server.overrides['GET $path'] = (_) => jsonBody(200, {
+        'page': 0,
+        'size': 25,
+        'totalElements': 2,
+        'items': items,
+      });
+      await expectLater(
+        repo.list(
+          page: 0,
+          status: TaskStatusFilter.all,
+          officeId: 3,
+          cancel: CancelToken(),
+        ),
+        throwsA(isA<ApiError>()),
+      );
+      expect(repo.canConfirmCreateReview, isFalse);
+    }
+  });
 }

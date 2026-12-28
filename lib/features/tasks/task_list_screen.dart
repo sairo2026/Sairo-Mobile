@@ -205,6 +205,8 @@ class _TaskListScreenState extends State<TaskListScreen> {
                   _status == TaskStatusFilter.all &&
                   !_mine &&
                   _list.loaded &&
+                  !_list.hasNext &&
+                  _list.items.length == _list.total &&
                   !_list.loading &&
                   !_list.refreshing &&
                   !_list.loadingMore &&
@@ -215,8 +217,10 @@ class _TaskListScreenState extends State<TaskListScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Column(
                   children: [
-                    const Text(
-                      '업무 생성 결과가 확실하지 않습니다. 전체 상태로 조회해 이미 등록된 업무가 있는지 확인해 주세요.',
+                    Text(
+                      ready && widget.repository.matchingTasks > 0
+                          ? '입력 내용과 일치하는 업무가 ${widget.repository.matchingTasks}건 있습니다. 목록에서 확인해 주세요.'
+                          : '업무 생성 결과가 확실하지 않습니다. 전체 상태에서 마지막 업무까지 확인해 주세요.',
                     ),
                     TextButton(
                       onPressed: ready

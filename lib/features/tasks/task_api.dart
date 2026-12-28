@@ -173,6 +173,69 @@ class TaskDraft {
   };
 }
 
+/// 업무 생성은 멱등 키가 없다. 누락된 페이지나 겹친 행이 있으면 확인을 다시 받지 않는다.
+class _CreateReview {
+  _CreateReview(this.officeId, this.fields);
+  final int officeId;
+  final Json fields;
+  final _seen = <int>{};
+  int? _total;
+  int _generation = 0;
+  int matches = 0;
+
+  bool get complete => _total != null && _seen.length == _total;
+
+  int start(int page) {
+    if (page == 0) {
+      _generation++;
+      _seen.clear();
+      _total = null;
+      matches = 0;
+    }
+    return _generation;
+  }
+
+  void record(
+    int generation,
+    int page,
+    PageResult<TaskItem> result,
+    Object? raw,
+  ) {
+    if (generation != _generation) return;
+    final size = TaskRepository.pageSize;
+    final total = result.total!;
+    final offset = page * size;
+    final ids = result.items.map((row) => row.taskId).toSet();
+    if ((_total != null && _total != total) ||
+        _seen.length != offset ||
+        (page > 0 && offset >= total) ||
+        result.items.length != (total - offset).clamp(0, size) ||
+        ids.length != result.items.length ||
+        ids.any(_seen.contains)) {
+      throw ApiError.contract();
+    }
+    final rows = reqList(asObject(raw), 'items', asObject);
+    matches += rows
+        .where(
+          (row) =>
+              row['sourceType'] == 'MANUAL' && _sameTaskFields(row, fields),
+        )
+        .length;
+    _seen.addAll(ids);
+    _total = total;
+  }
+}
+
+bool _sameTaskFields(Json row, Json body) => const [
+  'title',
+  'assigneeMembershipId',
+  'dueDate',
+  'dueTime',
+  'relatedCustomerId',
+  'relatedPropertyId',
+  'memo',
+].every((key) => row[key] == body[key]);
+
 class TaskRepository {
   TaskRepository(this._client);
 
@@ -180,10 +243,10 @@ class TaskRepository {
 
   static const pageSize = 25;
   bool _creating = false;
-  Object? _unconfirmed;
-  bool _readFresh = false;
+  _CreateReview? _unconfirmed;
+  int get matchingTasks => _unconfirmed?.matches ?? 0;
   bool get _unknownCreate => _unconfirmed != null;
-  bool get canConfirmCreateReview => _unknownCreate && _readFresh;
+  bool get canConfirmCreateReview => _unconfirmed?.complete ?? false;
   bool get needsCreateReview => _unknownCreate;
   bool get creating => _creating;
 
@@ -191,7 +254,6 @@ class TaskRepository {
   void confirmCreateReview() {
     if (!_creating && canConfirmCreateReview) {
       _unconfirmed = null;
-      _readFresh = false;
     }
   }
 
@@ -278,22 +340,13 @@ class TaskRepository {
           row['sourceId'] != null ||
           row['completedAt'] != null ||
           reqId(row, 'version') < 1 ||
-          !const [
-            'title',
-            'assigneeMembershipId',
-            'dueDate',
-            'dueTime',
-            'relatedCustomerId',
-            'relatedPropertyId',
-            'memo',
-          ].every((key) => row[key] == body[key])) {
+          !_sameTaskFields(row, body)) {
         throw ApiError.contract();
       }
       return reqId(row, 'taskId');
     } catch (error) {
       if (error is! ApiError || error.isWriteOutcomeUnknown) {
-        _unconfirmed = Object();
-        _readFresh = false;
+        _unconfirmed = _CreateReview(session.officeId!, body);
       }
       rethrow;
     } finally {
@@ -337,7 +390,13 @@ class TaskRepository {
     int? officeId,
     required CancelToken cancel,
   }) async {
-    final review = _unconfirmed;
+    final review =
+        status == TaskStatusFilter.all &&
+            assigneeMembershipId == null &&
+            _unconfirmed?.officeId == officeId
+        ? _unconfirmed
+        : null;
+    final generation = review?.start(page);
     final response = await _client.send(
       'GET',
       '/api/tasks',
@@ -351,13 +410,8 @@ class TaskRepository {
     );
     verifySliceOffice(response.data, officeId);
     final result = parsePage(response.data, requestedPage: page);
-    if (review != null &&
-        review == _unconfirmed &&
-        page == 0 &&
-        officeId != null &&
-        status == TaskStatusFilter.all &&
-        assigneeMembershipId == null) {
-      _readFresh = true;
+    if (review != null && review == _unconfirmed && !cancel.isCancelled) {
+      review.record(generation!, page, result, response.data);
     }
     return result;
   }

@@ -33,6 +33,7 @@ class _RecordScreenState extends State<RecordScreen> {
   ContractSearch _search = ContractSearch.address;
   String _keyword = '';
   bool _pending = false;
+  bool _opening = false;
 
   bool get _detail =>
       widget.id != null || widget.kind == RecordKind.subscription;
@@ -60,7 +61,7 @@ class _RecordScreenState extends State<RecordScreen> {
   }
 
   Future<T> _checked<T>(Future<T> Function(SessionInfo session) request) async {
-    if (!mounted || !_allowed) {
+    if (!mounted || !_allowed || _opening) {
       throw const RequestCancelledException();
     }
     try {
@@ -126,20 +127,32 @@ class _RecordScreenState extends State<RecordScreen> {
     super.dispose();
   }
 
-  void _open(RecordEntry entry) {
-    if (!_allowed || _pending || !_list.items.contains(entry)) {
+  Future<void> _open(RecordEntry entry) async {
+    // 새로고침과 추가 조회 중에는 권한 거절이 도착할 수 있어 기존 행을 열지 않는다.
+    if (!_allowed ||
+        _pending ||
+        _opening ||
+        _list.loading ||
+        _list.refreshing ||
+        _list.loadingMore ||
+        !_list.items.contains(entry)) {
       return;
     }
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => RecordScreen(
-          repository: widget.repository,
-          kind: widget.kind,
-          id: entry.id,
-          onDenied: _deny,
+    _opening = true;
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => RecordScreen(
+            repository: widget.repository,
+            kind: widget.kind,
+            id: entry.id,
+            onDenied: _deny,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _opening = false;
+    }
   }
 
   @override

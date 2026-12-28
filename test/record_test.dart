@@ -184,6 +184,39 @@ void main() {
     expect(first.fields.containsKey('다음 결제 예정'), isFalse);
   });
 
+  test('읽기 전용 대표에게 미납액과 결제 예정액, 종료 후 반환 기한을 구분한다', () async {
+    const restricted = SessionInfo(
+      userId: 7,
+      officeId: 3,
+      displayName: '시험 대표',
+      role: OfficeRole.owner,
+      accessCondition: AccessCondition.paymentOverdue,
+    );
+    final readOnly = RecordRepository(client, restricted);
+    server.overrides['GET $billing'] = (_) => jsonBody(200, {
+      ...bill,
+      'status': 'PAST_DUE_RESTRICTED',
+      'outstandingAmount': 12345,
+    });
+    final due = await readOnly.detail(sub, restricted, null, CancelToken());
+    expect(due.heading, '미납 제한');
+    expect(due.fields['미납액'], '12,345원');
+    expect(due.fields['다음 결제 금액'], '59,000원');
+    server.overrides['GET $billing'] = (_) => jsonBody(200, {
+      ...bill,
+      'status': 'ENDED',
+      'outstandingAmount': 12345,
+      'nextChargeAt': null,
+      'nextChargeAmount': null,
+      'isInReturnPeriod': true,
+      'returnPeriodEndsAt': '2026-12-31T15:00:00Z',
+    });
+    final ended = await readOnly.detail(sub, restricted, null, CancelToken());
+    expect(ended.heading, '종료');
+    expect(ended.fields['미납액'], '12,345원');
+    expect(ended.fields['다음 결제 금액'], '금액 미제공');
+    expect(ended.fields['자료 반환 기간 종료'], '2027년 1월 1일 00:00');
+  });
   test('사무소·상세 식별자·금액이 일치하지 않으면 화면 데이터로 반환하지 않는다', () async {
     for (final changes in [
       {'officeId': 4},
@@ -361,6 +394,28 @@ void main() {
     await tap(tester, '합성 매물');
     expect(find.text('시험 임차인'), findsOneWidget);
     expect(find.text('화면 금지'), findsNothing);
+  });
+  testWidgets('기존 행이 보이는 새로고침 도중에는 상세를 열지 않고 403이면 명단을 지운다', (tester) async {
+    await more(tester);
+    await tap(tester, '계약 관리');
+    final gate = Completer<ResponseBody>();
+    server.overrides['POST $contracts'] = (_) => gate.future;
+    final indicator = tester.widget<RefreshIndicator>(
+      find.descendant(
+        of: find.byType(RecordScreen),
+        matching: find.byType(RefreshIndicator),
+      ),
+    );
+    final pending = indicator.onRefresh();
+    await tester.pump();
+    await tester.tap(find.text('합성 매물'));
+    await tester.pump();
+    expect(server.where('GET', contract), isEmpty);
+    gate.complete(jsonBody(403, errorBody('FORBIDDEN')));
+    await tester.pumpAndSettle();
+    await pending;
+    expect(find.text('합성 매물'), findsNothing);
+    expect(find.text('권한이 없습니다'), findsOneWidget);
   });
   testWidgets('계약 상세가 403이면 이전 계약 목록도 지운다', (tester) async {
     server.overrides['GET $contract'] = (_) =>

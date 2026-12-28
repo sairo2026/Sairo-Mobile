@@ -174,7 +174,7 @@ class _TabsScaffoldState extends State<_TabsScaffold> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) =>
-            TaskListScreen(session: widget.session, repository: _tasks),
+            TaskListScreen(session: widget.session, repository: _tasks,customers:_customers,properties:_properties),
       ),
     );
   }

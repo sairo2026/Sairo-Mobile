@@ -10,6 +10,9 @@ import '../../core/widgets/paged_list_body.dart';
 import '../../core/widgets/status_views.dart';
 import '../auth/session_info.dart';
 import '../auth/session_scope.dart';
+import '../customers/customer_api.dart';
+import '../properties/property_api.dart';
+import 'task_create_screen.dart';
 import 'task_api.dart';
 import 'task_detail_screen.dart';
 
@@ -20,10 +23,14 @@ class TaskListScreen extends StatefulWidget {
     super.key,
     required this.session,
     required this.repository,
+    this.customers,
+    this.properties,
   });
 
   final SessionInfo session;
   final TaskRepository repository;
+  final CustomerRepository? customers;
+  final PropertyRepository? properties;
 
   @override
   State<TaskListScreen> createState() => _TaskListScreenState();
@@ -45,6 +52,9 @@ class _TaskListScreenState extends State<TaskListScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.repository.needsCreateReview) {
+      _status = TaskStatusFilter.all;
+    }
     _list.reload();
   }
 
@@ -58,7 +68,8 @@ class _TaskListScreenState extends State<TaskListScreen> {
     int? assignee;
     if (_canFilterAssignee && _mine) {
       // 내 소속 번호를 확인하기 전에는 담당자 조건 없이 목록을 부르지 않는다.
-      final membership = _membership ??
+      final membership =
+          _membership ??
           await widget.repository.myMembership(widget.session, cancel);
       _membership = membership;
       assignee = membership.membershipId;
@@ -66,6 +77,7 @@ class _TaskListScreenState extends State<TaskListScreen> {
     return widget.repository.list(
       page: token == null ? 0 : int.parse(token),
       status: _status,
+      officeId: widget.session.officeId,
       assigneeMembershipId: assignee,
       cancel: cancel,
     );
@@ -85,6 +97,44 @@ class _TaskListScreenState extends State<TaskListScreen> {
     }
     setState(() => _mine = mine);
     _list.reload();
+  }
+
+  Future<void> _create() async {
+    final active = SessionScope.maybeOf(context) ?? widget.session;
+    if (!active.continuesAccessOf(widget.session) ||
+        !canCreateTask(active) ||
+        widget.repository.needsCreateReview ||
+        widget.repository.creating) {
+      return;
+    }
+    final saved = await Navigator.of(context).push<int>(
+      MaterialPageRoute<int>(
+        builder: (_) => TaskCreateScreen(
+          session: active,
+          repository: widget.repository,
+          customers: widget.customers!,
+          properties: widget.properties!,
+        ),
+      ),
+    );
+    if (!mounted ||
+        !(SessionScope.maybeOf(context) ?? widget.session).continuesAccessOf(
+          active,
+        )) {
+      return;
+    }
+    if (saved == null && !widget.repository.needsCreateReview) return;
+    setState(() {
+      _status = widget.repository.needsCreateReview
+          ? TaskStatusFilter.all
+          : TaskStatusFilter.todo;
+      _mine = false;
+    });
+    await _list.reload();
+    if (mounted && saved != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('업무를 만들었습니다.')));
+    }
   }
 
   Future<void> _open(TaskItem task) async {
@@ -121,7 +171,20 @@ class _TaskListScreenState extends State<TaskListScreen> {
       return const NoAccessScreen(title: '업무');
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('업무')),
+      appBar: AppBar(
+        title: const Text('업무'),
+        actions: [
+          if (canCreateTask(session) &&
+              widget.customers != null &&
+              widget.properties != null &&
+              !widget.repository.needsCreateReview)
+            TextButton(
+              key: const Key('task-create'),
+              onPressed: _checkingWrite ? null : _create,
+              child: const Text('업무 만들기'),
+            ),
+        ],
+      ),
       body: SafeArea(
         child: _checkingWrite
             ? const LoadingView(label: '업무 변경 결과를 확인하는 중입니다.')
@@ -133,12 +196,48 @@ class _TaskListScreenState extends State<TaskListScreen> {
   Widget _buildList() {
     return Column(
       children: [
+        if (widget.repository.needsCreateReview)
+          ListenableBuilder(
+            listenable: _list,
+            builder: (context, _) {
+              final ready =
+                  widget.repository.canConfirmCreateReview &&
+                  _status == TaskStatusFilter.all &&
+                  !_mine &&
+                  _list.loaded &&
+                  !_list.hasNext &&
+                  _list.items.length == _list.total &&
+                  !_list.loading &&
+                  !_list.refreshing &&
+                  !_list.loadingMore &&
+                  _list.error == null &&
+                  _list.refreshError == null &&
+                  _list.moreError == null;
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  children: [
+                    Text(
+                      ready && widget.repository.matchingTasks > 0
+                          ? '입력 내용과 일치하는 업무가 ${widget.repository.matchingTasks}건 있습니다. 목록에서 확인해 주세요.'
+                          : '업무 생성 결과가 확실하지 않습니다. 전체 상태에서 마지막 업무까지 확인해 주세요.',
+                    ),
+                    TextButton(
+                      onPressed: ready
+                          ? () =>
+                                setState(widget.repository.confirmCreateReview)
+                          : null,
+                      child: const Text('전체 업무 목록을 확인했습니다'),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
         if (_writeOutcomeUnknown)
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Text(
-              '업무 변경 결과를 확인하지 못했습니다. 목록의 최신 상태를 확인해 주세요.',
-            ),
+            child: Text('업무 변경 결과를 확인하지 못했습니다. 목록의 최신 상태를 확인해 주세요.'),
           ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -205,10 +304,8 @@ class _TaskListScreenState extends State<TaskListScreen> {
                       );
               },
             ),
-            itemBuilder: (context, task) => _TaskCard(
-              task: task,
-              onTap: () => _open(task),
-            ),
+            itemBuilder: (context, task) =>
+                _TaskCard(task: task, onTap: () => _open(task)),
           ),
         ),
       ],
@@ -224,7 +321,8 @@ class _TaskCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final due = '${formatCalendarDate(task.dueDate)}'
+    final due =
+        '${formatCalendarDate(task.dueDate)}'
         '${task.dueTime == null ? '' : ' ${task.dueTime}'}까지';
     final meta = [
       due,

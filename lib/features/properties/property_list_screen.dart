@@ -187,8 +187,9 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
                         property: property,
                         onTap: () {
                           if (_editing ||
-                              lacksPropertyAndCustomerAccess(context))
+                              lacksPropertyAndCustomerAccess(context)) {
                             return;
+                          }
                           if (widget.selecting) {
                             Navigator.pop(context, property);
                           } else {

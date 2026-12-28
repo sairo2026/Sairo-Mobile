@@ -104,8 +104,9 @@ class _TaskListScreenState extends State<TaskListScreen> {
     if (!active.continuesAccessOf(widget.session) ||
         !canCreateTask(active) ||
         widget.repository.needsCreateReview ||
-        widget.repository.creating)
+        widget.repository.creating) {
       return;
+    }
     final saved = await Navigator.of(context).push<int>(
       MaterialPageRoute<int>(
         builder: (_) => TaskCreateScreen(
@@ -119,8 +120,9 @@ class _TaskListScreenState extends State<TaskListScreen> {
     if (!mounted ||
         !(SessionScope.maybeOf(context) ?? widget.session).continuesAccessOf(
           active,
-        ))
+        )) {
       return;
+    }
     if (saved == null && !widget.repository.needsCreateReview) return;
     setState(() {
       _status = widget.repository.needsCreateReview

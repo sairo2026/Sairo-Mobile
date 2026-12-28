@@ -1,0 +1,148 @@
+name: Verify unsigned iOS at team gate 080b4df
+
+on:
+  push:
+    branches:
+      - verify/team-android-ios-1228
+
+permissions:
+  contents: read
+
+jobs:
+  ios-unsigned:
+    if: github.event.created == true && github.run_attempt == 1 && github.event.repository.private
+    name: Compile unsigned iOS device app
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      TEST_ORIGIN: https://trial.sairo.agency
+    steps:
+      - name: Check out exact team gate 080b4df source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 080b4df3cf8bef2cbf0b641a5be48dba1cdc7d70
+          persist-credentials: false
+
+      - name: Check source and toolchain
+        run: |
+          test "$(git rev-parse HEAD)" = '080b4df3cf8bef2cbf0b641a5be48dba1cdc7d70'
+          test -f pubspec.lock
+          echo "Product SHA $(git rev-parse HEAD)"
+          xcodebuild -version
+          uname -m
+
+      - name: Install verified Flutter 3.50.4 arm64 using bounded resumable downloads
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          base=https://storage.googleapis.com/flutter_infra_release/releases
+          archive=stable/macos/flutter_macos_arm64_3.50.4-stable.zip
+          digest=1a2b7f8d79929ac65234d9e779f88be6f7ef94b1244abd694637c371ed72f8ed
+          revision=fd84ba6db81a704a5cc59ea539c3ecc244c930b3
+          dest="$RUNNER_TEMP/verified-sdk"
+          mkdir -p "$dest"
+          cd "$dest"
+          curl --fail --silent --show-error --retry 2 --retry-all-errors --connect-timeout 10 --max-time 40 "$base/releases_macos.json" -o releases.json
+          python3 - "$archive" "$digest" "$revision" <<'PY'
+          import sys, json
+          path, digest, revision = sys.argv[1:]
+          with open('releases.json') as f:
+              metadata = json.load(f)
+          assert any(r['version']=='3.50.4' and r['channel']=='stable' and r['archive']==path and r.get('dart_sdk_arch')=='arm64' and r['sha256']==digest and r['hash']==revision for r in metadata['releases'])
+          PY
+          for n in 1 2 3 4; do
+            echo "SDK transfer attempt $n"
+            if curl --fail --silent --show-error --continue-at - --connect-timeout 10 --max-time 210 --speed-limit 65536 --speed-time 25 "$base/$archive" -o flutter.zip; then
+              break
+            fi
+            if [[ "$n" = 4 ]]; then exit 1; fi
+            sleep $((n * 2))
+          done
+          echo "$digest  flutter.zip" | shasum -a 256 -c -
+          unzip -q flutter.zip
+          test "$(git -C flutter rev-parse HEAD)" = "$revision"
+          echo "FLUTTER_ROOT=$dest/flutter" >> "$GITHUB_ENV"
+          echo "$dest/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Resolve locked Flutter dependencies
+        run: |
+          flutter --version
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+
+      - name: Build unsigned release for iOS devices
+        run: |
+          set -euo pipefail
+          [[ "$TEST_ORIGIN" =~ ^https://[a-z0-9-]+[.]sairo[.]agency$ ]]
+          flutter build ios --release --no-codesign --no-pub --dart-define="API_BASE_URL=$TEST_ORIGIN"
+
+      - name: Verify the unsigned device app was built
+        run: |
+          test -x build/ios/iphoneos/Runner.app/Runner
+          test ! -e build/ios/iphoneos/Runner.app/embedded.mobileprovision
+          file build/ios/iphoneos/Runner.app/Runner
+          if codesign -dv build/ios/iphoneos/Runner.app >/dev/null 2>&1; then
+            echo 'Unexpected signature on the compiled app'
+            exit 1
+          fi
+          git diff --exit-code
+
+      - name: Select an available iPhone runtime
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess as sp
+          def available(category):
+              return json.loads(sp.check_output(['xcrun','simctl','list',category,'-j']))[category]
+          devices = available('devices')
+          runtimes = [r for r in available('runtimes') if r.get('isAvailable') and r['identifier'].startswith('com.apple.CoreSimulator.SimRuntime.iOS-')]
+          assert runtimes, 'No iOS runtime available'
+          runtime = max(runtimes,key=lambda r:tuple(map(int,r['version'].split('.'))))
+          phones = [d for d in devices.get(runtime['identifier'],[]) if d.get('isAvailable') and d['name'].startswith('iPhone')]
+          if phones:
+              phone = next((d for d in phones if d['name'] in ('iPhone 16','iPhone 15')), phones[0])
+              udid = phone['udid']
+              print(runtime['name'],phone['name'])
+          else:
+              udid = sp.check_output(['xcrun','simctl','create','SairoTest','com.apple.CoreSimulator.SimDeviceType.iPhone-16',runtime['identifier']],text=True).strip()
+              print(runtime['name'],'iPhone 16')
+          assert re.fullmatch('[0-9A-Fa-f-]{36}',udid)
+          with open(os.environ['GITHUB_ENV'],'a') as env:
+              print('SIM_UDID='+udid,file=env)
+          PY
+
+      - name: Compile for the simulator with the approved HTTPS origin
+        run: |
+          set -euo pipefail
+          flutter build ios --simulator --debug --target lib/team_main.dart --no-pub --dart-define="API_BASE_URL=$TEST_ORIGIN"
+          test -x build/ios/iphonesimulator/Runner.app/Runner
+
+      - name: Boot, install and capture the unauthenticated launch
+        run: |
+          set -euo pipefail
+          app=build/ios/iphonesimulator/Runner.app
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          test "$bundle" = 'agency.sairo.sairoMobile'
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          xcrun simctl install "$SIM_UDID" "$app"
+          xcrun simctl get_app_container "$SIM_UDID" "$bundle" app >/dev/null
+          mkdir -p "$RUNNER_TEMP/simulator"
+          git rev-parse HEAD > "$RUNNER_TEMP/simulator/COMMIT.txt"
+          xcrun simctl launch "$SIM_UDID" "$bundle"
+          sleep 12
+          xcrun simctl io "$SIM_UDID" screenshot "$RUNNER_TEMP/simulator/start.png"
+          sleep 18
+          xcrun simctl io "$SIM_UDID" screenshot "$RUNNER_TEMP/simulator/after.png"
+          xcrun simctl spawn "$SIM_UDID" launchctl list | awk -v name="$bundle" '$1 ~ /^[0-9]+$/ && index($0, name) {found=1} END {exit !found}'
+          echo "Simulator app is still running"
+          git diff --exit-code
+
+      - name: Retain startup evidence for one day
+        if: always() && github.event.repository.private
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Sairo-simulator-27-${{ github.run_id }}
+          path: ${{ runner.temp }}/simulator/
+          if-no-files-found: warn
+          retention-days: 1

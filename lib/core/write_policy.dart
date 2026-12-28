@@ -19,6 +19,8 @@ class WritePolicy {
 
   static final _idempotentCreates = <RegExp>[
     RegExp(r'^/api/customers$'),
+    RegExp(r'^/api/work/(reassign|recall)$'),
+    RegExp(r'^/api/tasks/[1-9][0-9]*/claim$'),
     RegExp(r'^/api/properties$'),
     RegExp(r'^/api/import-batches$'),
     RegExp(r'^/api/enterprise-leads$'),

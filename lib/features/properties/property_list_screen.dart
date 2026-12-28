@@ -99,13 +99,14 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
     final active = SessionScope.maybeOf(context);
     if (active == null || !active.continuesAccessOf(session)) return;
     if (id == null) {
-      _list.reload();
+      if (!_editing) _list.reload();
       return;
     }
     await _open(id);
   }
 
   Future<void> _open(int propertyId) async {
+    final openedWith = _accessKey;
     if (lacksPropertyAndCustomerAccess(context)) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
@@ -116,7 +117,12 @@ class _PropertyListScreenState extends State<PropertyListScreen> {
         ),
       ),
     );
-    if (mounted && !lacksPropertyAndCustomerAccess(context)) _list.reload();
+    if (mounted &&
+        !_editing &&
+        _accessKey == openedWith &&
+        !lacksPropertyAndCustomerAccess(context)) {
+      _list.reload();
+    }
   }
 
   @override

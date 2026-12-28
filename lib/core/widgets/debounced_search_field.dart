@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 /// 입력이 멈춘 뒤에 한 번만 검색을 알리는 검색 칸.
 ///
 /// - 한글처럼 조합 중인 글자(밑줄이 그어진 글자)가 있으면 검색하지 않고, 조합이 끝난 뒤에 알린다.
-/// - 키보드의 검색 키와 검색 버튼은 조합 중이어도 바로 검색한다(마지막 글자가 조합 중으로 남기 때문이다).
+/// - 키보드나 버튼으로 검색해도 조합이 끝난 값만 검색한다.
 /// - 같은 검색어는 다시 알리지 않는다.
 /// - 검색어는 메모리에만 두고 로그·저장소에 남기지 않는다.
 class DebouncedSearchField extends StatefulWidget {
@@ -74,7 +74,7 @@ class _DebouncedSearchFieldState extends State<DebouncedSearchField> {
 
   void _send(String text) {
     _timer?.cancel();
-    if (!mounted || (text == _sent && !_invalidated)) {
+    if (!mounted || _composing || (text == _sent && !_invalidated)) {
       return;
     }
     _invalidated = false;

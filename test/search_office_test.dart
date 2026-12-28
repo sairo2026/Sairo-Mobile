@@ -183,4 +183,53 @@ void main() {
     });
     expect(req.headers['X-XSRF-TOKEN'], server.xsrf);
   });
+
+  testWidgets('한글 조합 중 검색 아이콘을 눌러도 확정된 입력만 한 번 전송한다', (tester) async {
+    server.overrides['POST $cp'] = (_) =>
+        jsonBody(200, sliceBody([customerItem(name: '이전 행')]));
+    await open(tester);
+    await tester.tap(input);
+    await tester.pump();
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'ㅎ',
+        selection: TextSelection.collapsed(offset: 1),
+        composing: TextRange(start: 0, end: 1),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('search-submit')));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(server.where('POST', cp), hasLength(1));
+    expect(find.text('이전 행'), findsNothing);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '한',
+        selection: TextSelection.collapsed(offset: 1),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+    final calls = server.where('POST', cp);
+    expect(calls, hasLength(2));
+    expect((calls.last.data as Map)['criteria'], {'keyword': '한'});
+  });
+
+  testWidgets('상세 열람 중 권한이 줄어들면 돌아올 때 목록을 요청하지 않는다', (tester) async {
+    server.overrides['POST $cp'] = (_) =>
+        jsonBody(200, sliceBody([customerItem(name: '첫 고객')]));
+    server.overrides['GET /api/customers/7'] = (_) =>
+        jsonBody(200, customerDetail());
+    await open(tester);
+    await tester.tap(find.text('첫 고객'));
+    await tester.pumpAndSettle();
+    expect(server.where('GET', '/api/customers/7'), hasLength(1));
+    session.value = access(role: OfficeRole.deputy);
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(server.where('POST', cp), hasLength(1));
+    expect(find.text('첫 고객'), findsNothing);
+    expect(find.text('권한이 없습니다'), findsOneWidget);
+  });
 }

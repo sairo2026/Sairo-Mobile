@@ -73,7 +73,13 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     _list.reload();
   }
 
+  bool _canResume(String? openedWith) =>
+      mounted &&
+      _accessKey == openedWith &&
+      !lacksPropertyAndCustomerAccess(context);
+
   Future<void> _open(CustomerSummary customer) async {
+    final openedWith = _accessKey;
     if (_editing || lacksPropertyAndCustomerAccess(context)) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -83,26 +89,27 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
         ),
       ),
     );
-    if (mounted) _list.refresh();
+    if (_canResume(openedWith) && !_editing) _list.refresh();
   }
 
   Future<void> _create() async {
+    final openedWith = _accessKey;
     final id = await Navigator.of(context).push<int>(
       MaterialPageRoute<int>(
         builder: (_) => CustomerEditor(repository: widget.repository),
       ),
     );
-    if (!mounted || id == null || lacksPropertyAndCustomerAccess(context)) {
+    if (!mounted || id == null || !_canResume(openedWith)) {
       return;
     }
-    _list.refresh();
+    if (!_editing) _list.refresh();
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) =>
             CustomerDetailScreen(customerId: id, repository: widget.repository),
       ),
     );
-    if (mounted) _list.refresh();
+    if (_canResume(openedWith) && !_editing) _list.refresh();
   }
 
   @override

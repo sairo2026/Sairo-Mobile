@@ -8,13 +8,19 @@ import 'shell_engine.dart';
 import 'shell_native.dart';
 import 'shell_script.dart';
 
+/// 지금 화면의 최상위 문서를 다 불러왔는지.
+class _PageState {
+  bool finished = false;
+}
+
 /// Android WebView와 iOS WKWebView를 여는 구현.
 class WebViewEngine implements ShellEngine {
-  WebViewEngine._(this._controller, this._native, this._viewId);
+  WebViewEngine._(this._controller, this._native, this._viewId, this._page);
 
   final WebViewController _controller;
   final ShellNative _native;
   final int _viewId;
+  final _PageState _page;
 
   static Future<WebViewEngine> create({
     required ShellEngineEvents events,
@@ -43,7 +49,7 @@ class WebViewEngine implements ShellEngine {
     );
 
     var pageUrl = '';
-    var finished = false;
+    final page = _PageState();
     // Android는 서버 오류 응답을 화면 이동이 확정되기 전에 알린다. 주소로 짝을 맞춘다.
     final failedUrls = <Uri>{};
     Uri address(String url) => Uri.parse(url).removeFragment();
@@ -55,17 +61,19 @@ class WebViewEngine implements ShellEngine {
             request.url,
             isMainFrame: request.isMainFrame,
           );
+          // 이동 중에 난 인증서 오류를 이전 화면의 이미지 오류와 구분한다.
+          if (allowed && request.isMainFrame) page.finished = false;
           return allowed
               ? NavigationDecision.navigate
               : NavigationDecision.prevent;
         },
         onPageStarted: (url) {
           pageUrl = url;
-          finished = false;
+          page.finished = false;
           events.onPageStarted(url);
         },
         onPageFinished: (url) {
-          finished = true;
+          page.finished = true;
           events.onPageFinished(url);
           if (failedUrls.contains(address(url))) {
             events.onFailure(LoadFailure.server, url);
@@ -92,7 +100,7 @@ class WebViewEngine implements ShellEngine {
         // 인증서 오류는 항상 중단한다. 계속 진행(proceed)하는 코드는 두지 않는다.
         onSslAuthError: (error) {
           error.cancel();
-          if (!finished) events.onFailure(LoadFailure.insecure, null);
+          if (!page.finished) events.onFailure(LoadFailure.insecure, null);
         },
       ),
     );
@@ -157,7 +165,7 @@ class WebViewEngine implements ShellEngine {
     );
     // 브리지가 없으면 로그아웃을 알 수 없어 이전 자료를 지우지 못한다. 그런 기기에서는 열지 않는다.
     if (!attached) throw const UnsupportedWebView();
-    return WebViewEngine._(controller, native, viewId);
+    return WebViewEngine._(controller, native, viewId, page);
   }
 
   /// 화면을 가릴 필요가 없는 중단(내려받기로 전환, 다른 이동으로 대체)이면 null이다.
@@ -194,7 +202,10 @@ class WebViewEngine implements ShellEngine {
       WebViewWidget(controller: _controller);
 
   @override
-  Future<void> load(Uri url) => _controller.loadRequest(url);
+  Future<void> load(Uri url) {
+    _page.finished = false;
+    return _controller.loadRequest(url);
+  }
 
   @override
   Future<bool> canGoBack() => _controller.canGoBack();

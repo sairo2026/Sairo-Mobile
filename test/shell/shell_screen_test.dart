@@ -196,6 +196,18 @@ void main() {
       expect(bench.opener.opened, isEmpty);
     });
 
+    testWidgets('긴 주소는 소유자를 나타내는 끝부분을 보여 준다', (tester) async {
+      await startPayment(tester);
+      final host = 'tosspayments.com.${'a' * 60}.${'b' * 60}.evil.example';
+      bench.engine.events.onPageStarted('https://$host/');
+      await tester.pump();
+      final text = tester.getRect(find.text(host));
+      final leave = tester.getRect(find.text('사이로로 돌아가기'));
+      expect(text.left, lessThan(0));
+      expect(text.right, lessThanOrEqualTo(leave.left));
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('사용자가 그만두면 구독 화면으로 돌아간다', (tester) async {
       await startPayment(tester);
       await tester.tap(find.text('사이로로 돌아가기'));

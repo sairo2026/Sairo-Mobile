@@ -400,14 +400,18 @@ class _ExternalBar extends StatelessWidget {
           const Icon(Icons.lock_outline, size: 18),
           const SizedBox(width: 8),
           Expanded(
-            // 길면 앞을 줄인다. 실제 소유자를 나타내는 뒷부분이 보여야 한다.
-            child: Text(
-              host,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textDirection: TextDirection.rtl,
-              textAlign: TextAlign.left,
-              semanticsLabel: '사이로 밖의 화면 $host',
+            // 길면 앞이 가려진다. 실제 소유자를 나타내는 뒷부분이 보여야 한다.
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                reverse: true,
+                child: Text(
+                  host,
+                  softWrap: false,
+                  semanticsLabel: '사이로 밖의 화면 $host',
+                ),
+              ),
             ),
           ),
           TextButton(onPressed: onLeave, child: const Text('사이로로 돌아가기')),

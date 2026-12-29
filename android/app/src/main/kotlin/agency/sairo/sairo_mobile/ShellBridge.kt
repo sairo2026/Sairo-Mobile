@@ -43,6 +43,7 @@ class ShellBridge(private val activity: Activity, private val engine: FlutterEng
     private val worker = Executors.newSingleThreadExecutor()
     private val views = mutableMapOf<Long, WebView>()
     private var initialLink: String? = null
+    private var started = false
     private var pendingPick: MethodChannel.Result? = null
     private var pendingCamera: Pair<File, Uri>? = null
     private var pendingSave: Pair<File, MethodChannel.Result>? = null
@@ -73,7 +74,9 @@ class ShellBridge(private val activity: Activity, private val engine: FlutterEng
     }
 
     fun onNewLink(intent: Intent) {
-        linkFrom(intent)?.let { channel.invokeMethod("link", mapOf("url" to it)) }
+        val link = linkFrom(intent) ?: return
+        // 버전 확인 중이면 웹 화면이 준비된 뒤 처음 링크로 가져간다.
+        if (started) channel.invokeMethod("link", mapOf("url" to link)) else initialLink = link
     }
 
     private fun linkFrom(intent: Intent?): String? {
@@ -116,6 +119,7 @@ class ShellBridge(private val activity: Activity, private val engine: FlutterEng
             }
             "printPage" -> printPage(call, result)
             "takeInitialLink" -> {
+                started = true
                 result.success(initialLink)
                 initialLink = null
             }
@@ -174,9 +178,10 @@ class ShellBridge(private val activity: Activity, private val engine: FlutterEng
     }
 
     private fun clearWebData(result: MethodChannel.Result) {
-        for (webView in views.values) {
-            webView.clearCache(true)
-            webView.clearHistory()
+        // HTTP 캐시는 앱 전체가 함께 쓰지만 WebView를 통해서만 지울 수 있다.
+        WebView(activity).apply {
+            clearCache(true)
+            destroy()
         }
         WebStorage.getInstance().deleteAllData()
         CookieManager.getInstance().removeAllCookies {

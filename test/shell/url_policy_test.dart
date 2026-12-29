@@ -124,6 +124,16 @@ void main() {
       expect(verdict.intent!.fallback, 'https://example.com/a');
     });
 
+    test('카카오톡 로그인처럼 동작과 부가 정보만 있는 주소도 읽는다', () {
+      final verdict = policy.decide(
+        'intent:#Intent;action=com.kakao.talk.intent.action.LOGIN;'
+        'launchFlags=0x08880000;package=com.kakao.talk;'
+        'S.com.kakao.sdk.talk.appKey=abc;i.version=1;B.flag=true;end',
+      );
+      expect(verdict.action, NavAction.openApp);
+      expect(verdict.intent!.package, 'com.kakao.talk');
+    });
+
     test('패키지가 없으면 스킴으로 판정한다', () {
       expect(
         main('intent://x#Intent;scheme=supertoss;end'),

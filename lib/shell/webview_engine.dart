@@ -44,12 +44,13 @@ class WebViewEngine implements ShellEngine {
 
     var pageUrl = '';
     var finished = false;
-    // 서버 오류 응답은 화면 이동이 확정되기 전에 올 수도 있어 주소로 짝을 맞춘다.
-    String? failedUrl;
+    // Android는 서버 오류 응답을 화면 이동이 확정되기 전에 알린다. 주소로 짝을 맞춘다.
+    final failedUrls = <Uri>{};
+    Uri address(String url) => Uri.parse(url).removeFragment();
     await controller.setNavigationDelegate(
       NavigationDelegate(
         onNavigationRequest: (request) async {
-          if (request.isMainFrame) failedUrl = null;
+          if (request.isMainFrame) failedUrls.clear();
           final allowed = await events.onNavigation(
             request.url,
             isMainFrame: request.isMainFrame,
@@ -66,8 +67,10 @@ class WebViewEngine implements ShellEngine {
         onPageFinished: (url) {
           finished = true;
           events.onPageFinished(url);
-          if (failedUrl == url) events.onFailure(LoadFailure.server, url);
-          failedUrl = null;
+          if (failedUrls.contains(address(url))) {
+            events.onFailure(LoadFailure.server, url);
+          }
+          failedUrls.clear();
         },
         onUrlChange: (change) {
           if (change.url case final url?) events.onUrlChange(url);
@@ -80,9 +83,11 @@ class WebViewEngine implements ShellEngine {
         },
         onHttpError: (error) {
           // iOS는 어느 프레임의 응답인지 알려 주지 않아 네이티브(mainFrameStatus)로 받는다.
-          final url = error.request?.uri.toString();
+          final url = error.request?.uri;
           final status = error.response?.statusCode ?? 0;
-          if (!isApple && !finished && status >= 500) failedUrl = url;
+          if (!isApple && url != null && status >= 500) {
+            failedUrls.add(url.removeFragment());
+          }
         },
         // 인증서 오류는 항상 중단한다. 계속 진행(proceed)하는 코드는 두지 않는다.
         onSslAuthError: (error) {

@@ -16,6 +16,10 @@
 - 실제 고객·중개사무소 정보(이름·연락처·매물·손님). 시험에는 합성 데이터만 씁니다.
 - 스토어 계정 정보
 
+## 앱의 시작 화면
+
+앱은 승인된 웹(`https://app.sairo.agency`)을 여는 WebView로 시작합니다. 아래 상태에 적은 기존 네이티브 화면은 `--dart-define=APP_ENTRY=native`로 빌드할 때만 열립니다. 기능 대조, 주소·보안 기준, 웹에서 준비할 것은 [웹 화면을 여는 앱](docs/webview-inventory.md)에 있습니다.
+
 ## 상태
 
 - 2026-12-28 이메일 로그인, 세션 복귀, 홈·일정, 고객·매물 검색과 등록·수정, 매물 사진 보기·추가, 수동 업무 생성·담당자 변경·조회와 완료 처리, 지원 서버의 배정 회수·공동 담당·공유 업무 맡기, 방문 조율 조회, 알림함, 계약 검색과 상세, 대표 구독 상태와 내 개인정보 요청 내역을 제공합니다. Android·iOS 스토어 출시는 검증되지 않았습니다.
@@ -30,7 +34,7 @@
 
 ## 기기 빌드와 서명
 
-- 승인된 HTTPS 서버 주소를 빌드 시 `--dart-define=API_BASE_URL=...`로 지정합니다. 주소를 넣지 않은 CI 디버그 APK는 컴파일 검사에만 씁니다. [Android 시험 설치 방법](docs/android-test.md)에서 비공개 설치 자료와 정식 배포 조건을 확인하세요.
+- 스토어용은 `--flavor production`, 시험용은 `--flavor internal`로 빌드합니다. 시험용에는 `--dart-define=WEB_ORIGIN=...`이 필요하고 운영 주소는 넣을 수 없습니다. 기존 네이티브 화면에는 승인된 HTTPS 서버 주소를 `--dart-define=API_BASE_URL=...`로 지정합니다. [Android 시험 설치 방법](docs/android-test.md)에서 비공개 설치 자료와 정식 배포 조건을 확인하세요.
 - Android 업로드 키는 저장소 밖에서 관리하고 서명 PC의 `android/key.properties`에 `storeFile`(절대 경로), `keyAlias`, `storePassword`, `keyPassword`를 설정합니다. 키 파일과 설정을 커밋하거나 CI 로그에 출력하지 않습니다. 설정 누락과 기본 디버그 키를 감지하면 릴리스 빌드가 중단됩니다.
-- 서명 PC에서 `flutter build appbundle --release`에 서버 설정을 추가합니다. 배포 전 등록된 업로드 인증서와 서명 인증서를 대조하고 실제 설치·로그인·네트워크 복귀를 확인합니다.
-- iOS는 Xcode가 있는 macOS에서 `flutter build ios --release --no-codesign`으로 컴파일을 확인한 뒤 승인된 Team·번들 ID·프로비저닝 프로파일을 대조하고 서버 설정을 넣어 `flutter build ipa --release`를 실행합니다. 서명 없는 빌드는 제출할 수 없습니다.
+- 서명 PC에서 `flutter build appbundle --release --flavor production`을 실행합니다. 배포 전 등록된 업로드 인증서와 서명 인증서를 대조하고 실제 설치·로그인·네트워크 복귀를 확인합니다.
+- iOS는 Xcode가 있는 macOS에서 `flutter build ios --release --no-codesign --flavor production`으로 컴파일을 확인한 뒤 승인된 Team·번들 ID·프로비저닝 프로파일을 대조하고 `flutter build ipa --release --flavor production`을 실행합니다. 서명 없는 빌드는 제출할 수 없습니다.

@@ -1,4 +1,3 @@
-import 'package:url_launcher/url_launcher.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
 /// 앱 밖으로 나가는 주소를 연다. 열 수 있는지 판정하는 일은 UrlPolicy가 한다.

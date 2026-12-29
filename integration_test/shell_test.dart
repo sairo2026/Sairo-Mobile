@@ -108,14 +108,18 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('다른 출처의 프레임은 앱 기능을 쓸 수 없다', (tester) async {
+  testWidgets('같은 출처든 다른 출처든 프레임은 앱 기능을 쓸 수 없다', (tester) async {
     await open(tester);
     await onPage(tester, '/home');
     await controller().engine!.load(site.origin.replace(path: '/framed'));
     await onPage(tester, '/framed');
-    await until(tester, '프레임 결과', () => js('!!window.frameReport'));
-    expect(await js('window.frameReport.shell === false'), isTrue);
-    expect(await js('window.frameReport.app === false'), isTrue);
+    await until(tester, '프레임 결과', () => js('window.reports.length === 2'));
+    expect(await js('window.reports.every((r) => !r.shell && !r.app)'), isTrue);
+    // 서로 다른 출처(같은 출처 하나, 격리된 출처 하나)에서 온 결과여야 한다.
+    expect(
+      await js('window.reports.filter((r) => r.origin === "null").length === 1'),
+      isTrue,
+    );
     final epoch = controller().epoch;
     await tester.pump(const Duration(seconds: 2));
     expect(controller().epoch, epoch, reason: '프레임이 보낸 로그아웃 신호가 처리됐다');
@@ -392,8 +396,11 @@ class TestSite {
         response.headers.contentType = ContentType.html;
         response.write(
           '<!doctype html><title>framed</title><script>'
-          'addEventListener("message",e=>{window.frameReport=e.data})</script>'
-          '<iframe src="http://127.0.0.1:$port/frame"></iframe>',
+          'window.reports=[];addEventListener("message",e=>{'
+          'window.reports.push(Object.assign({origin:e.origin},e.data))})</script>'
+          '<iframe src="/frame"></iframe>'
+          '<iframe sandbox="allow-scripts" '
+          'srcdoc="${const HtmlEscape().convert(_frame)}"></iframe>',
         );
       default:
         response.headers.contentType = ContentType.html;

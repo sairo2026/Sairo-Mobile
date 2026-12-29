@@ -152,26 +152,26 @@ class ShellController extends ChangeNotifier {
   }
 
   ShellEngineEvents _events(bool Function() alive) => ShellEngineEvents(
-        onNavigation: (url, {required isMainFrame}) =>
-            alive() && _decide(url, isMainFrame: isMainFrame),
-        onPageStarted: (url) => alive() ? _onPageStarted(url) : null,
-        onPageFinished: (url) => alive() ? _onUrl(url) : null,
-        onUrlChange: (url) => alive() ? _onUrl(url) : null,
-        onProgress: (value) {
-          if (!alive() || value == _progress) return;
-          _progress = value;
-          notifyListeners();
-        },
-        onFailure: (failure, url) => alive() ? _onFailure(failure, url) : null,
-        onMessage: (message) => alive() ? _onMessage(message) : null,
-        onDownload: (request) => alive() ? _onDownload(request) : null,
-        onAlert: (message) => alive() ? ui.showAlert(message) : Future.value(),
-        onConfirm: (message) async => alive() && await ui.askConfirm(message),
-        onPrompt: (message, initial) async =>
-            alive() ? await ui.askText(message, initial) : '',
-        onPickFiles: (request) async =>
-            alive() ? await _pickFiles(request) : const [],
-      );
+    onNavigation: (url, {required isMainFrame}) =>
+        alive() && _decide(url, isMainFrame: isMainFrame),
+    onPageStarted: (url) => alive() ? _onPageStarted(url) : null,
+    onPageFinished: (url) => alive() ? _onUrl(url) : null,
+    onUrlChange: (url) => alive() ? _onUrl(url) : null,
+    onProgress: (value) {
+      if (!alive() || value == _progress) return;
+      _progress = value;
+      notifyListeners();
+    },
+    onFailure: (failure, url) => alive() ? _onFailure(failure, url) : null,
+    onMessage: (message) => alive() ? _onMessage(message) : null,
+    onDownload: (request) => alive() ? _onDownload(request) : null,
+    onAlert: (message) => alive() ? ui.showAlert(message) : Future.value(),
+    onConfirm: (message) async => alive() && await ui.askConfirm(message),
+    onPrompt: (message, initial) async =>
+        alive() ? await ui.askText(message, initial) : '',
+    onPickFiles: (request) async =>
+        alive() ? await _pickFiles(request) : const [],
+  );
 
   Future<void> _load(Uri url) async {
     _retryTarget = url;

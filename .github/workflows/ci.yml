@@ -122,12 +122,13 @@ jobs:
         env:
           ORG_GRADLE_PROJECT_sairoUnsignedRelease: 'true'
         run: |
-          flutter build appbundle --release --flavor production --no-pub
-          flutter build apk --release --flavor production --no-pub
+          # Release builds resolve plugins again so that test-only plugins are left out.
+          flutter build appbundle --release --flavor production
+          flutter build apk --release --flavor production
       - name: Build the internal test APK
         run: |
           [[ "$TEST_WEB_ORIGIN" =~ ^https://[a-z0-9-]+\.sairo\.agency$ ]]
-          flutter build apk --release --flavor internal --no-pub --dart-define="WEB_ORIGIN=$TEST_WEB_ORIGIN"
+          flutter build apk --release --flavor internal --dart-define="WEB_ORIGIN=$TEST_WEB_ORIGIN"
       - name: Check signing, identity and network settings
         run: |
           set -euo pipefail
@@ -198,13 +199,18 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+      - name: Free disk space for the emulator image
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/share/swift
+          df -h /
       - name: Allow the emulator to use hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Compile before starting the emulator
-        run: flutter build apk --debug --flavor internal --target-platform android-x64 --no-pub --target integration_test/shell_test.dart
+        run: flutter build apk --debug --flavor internal --target-platform android-x64 --target integration_test/shell_test.dart
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
@@ -213,7 +219,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: flutter test integration_test/shell_test.dart --flavor internal -d emulator-5554 --no-pub
+          script: flutter test integration_test/shell_test.dart --flavor internal -d emulator-5554
 
   ios:
     name: iOS release build and WKWebView integration test
@@ -230,7 +236,8 @@ jobs:
       - run: flutter pub get
       - name: Build the store configuration without signing
         run: |
-          flutter build ios --release --no-codesign --flavor production --no-pub
+          # Release builds resolve plugins again so that test-only plugins are left out.
+          flutter build ios --release --no-codesign --flavor production
           app=build/ios/iphoneos/Runner.app
           plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Info.plist"; }
           test -x "$app/Runner"
@@ -239,11 +246,12 @@ jobs:
           test ! -e "$app/embedded.mobileprovision"
           if plist NSAppTransportSecurity; then echo 'Release must keep the default transport security'; exit 1; fi
           grep -q 'https://app.sairo.agency' "$app/Frameworks/App.framework/App"
+          if find "$app" -iname '*integration_test*' | grep .; then echo 'Release must not contain the test plugin'; exit 1; fi
           plutil -lint ios/Runner/Runner-production.entitlements
       - name: Build the internal test configuration without signing
         run: |
           [[ "$TEST_WEB_ORIGIN" =~ ^https://[a-z0-9-]+\.sairo\.agency$ ]]
-          flutter build ios --release --no-codesign --flavor internal --no-pub --dart-define="WEB_ORIGIN=$TEST_WEB_ORIGIN"
+          flutter build ios --release --no-codesign --flavor internal --dart-define="WEB_ORIGIN=$TEST_WEB_ORIGIN"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' build/ios/iphoneos/Runner.app/Info.plist)" = agency.sairo.sairoMobile.internal
       - name: Start an iPhone simulator
         run: |
@@ -262,4 +270,4 @@ jobs:
         run: |
           # Only this simulator build may reach the test server on the same device over HTTP.
           /usr/libexec/PlistBuddy -c 'Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true' ios/Runner/Info.plist
-          flutter test integration_test/shell_test.dart --flavor internal -d "$SIM_UDID" --no-pub
+          flutter test integration_test/shell_test.dart --flavor internal -d "$SIM_UDID"

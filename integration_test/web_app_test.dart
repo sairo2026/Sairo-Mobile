@@ -174,7 +174,8 @@ void main() {
       'put("input[autocomplete=current-password]","mock-password-1");'
       'document.querySelector("form").requestSubmit()})()',
     );
-    await settled('/home');
+    // 마지막에 보던 메뉴에서 로그인했으면 웹이 그 메뉴로 돌려보낸다.
+    await until('로그인', () => js('!location.pathname.startsWith("/login")'));
   }
 
   testWidgets('합성 계정으로 로그인해 주요 업무 화면을 쓰고 로그아웃한다', (t) async {
@@ -188,6 +189,7 @@ void main() {
     await fitsWidth('login');
     await shot('01-login');
     await signIn();
+    await settled('/home');
     await fitsWidth('home');
     await shot('02-home');
 
@@ -319,6 +321,24 @@ void main() {
     await shot('12-after-logout');
   }, timeout: const Timeout(Duration(minutes: 12)));
 
+  testWidgets(
+    'Android 웹 화면 프로세스가 꺼져도 앱은 살아 있고 보던 화면을 다시 연다',
+    (t) async {
+      tester = t;
+      await start();
+      await signIn();
+      await goTo('/properties');
+      final epoch = controller().epoch;
+      await device('kill-web');
+      await until('새 화면', () => controller().epoch > epoch);
+      await settled('/properties');
+      expect(controller().failure, isNull);
+      await shot('13-after-process-kill');
+    },
+    skip: !Platform.isAndroid,
+    timeout: const Timeout(Duration(minutes: 5)),
+  );
+
   testWidgets('큰 글꼴에서 주요 화면이 가로로 넘치지 않는다', (t) async {
     tester = t;
     // Android는 기기 글꼴 크기를 웹에 반영한다. iOS는 반영하지 않아 웹의 글자 크기 설정도 함께 켠다.
@@ -326,6 +346,7 @@ void main() {
     addTearDown(() => device('font', {'scale': '1'}));
     await start();
     await signIn();
+    await goTo('/home');
     if (Platform.isIOS) {
       await run('localStorage.setItem("sairo-text-size", "xlarge")');
       await controller().engine!.load(Uri.parse('$_webOrigin/home'));

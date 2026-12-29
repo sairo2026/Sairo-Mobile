@@ -245,23 +245,6 @@ void main() {
     await close(tester);
   });
 
-  testWidgets(
-    'Android 웹 화면 프로세스가 꺼져도 앱은 살아 있고 보던 화면을 다시 연다',
-    (tester) async {
-      await open(tester);
-      await onPage(tester, '/home');
-      await run('document.getElementById("next").click()');
-      await onPage(tester, '/tasks');
-      final epoch = controller().epoch;
-      await controller().engine!.load(Uri.parse('chrome://crash'));
-      await until(tester, '새 화면', () => controller().epoch > epoch + 1);
-      await onPage(tester, '/tasks');
-      expect(controller().failure, isNull);
-      await close(tester);
-    },
-    skip: !Platform.isAndroid,
-  );
-
   testWidgets('새 창 링크는 겹쳐 열고 닫으면 원래 화면이 남는다', (tester) async {
     await open(tester);
     await onPage(tester, '/home');

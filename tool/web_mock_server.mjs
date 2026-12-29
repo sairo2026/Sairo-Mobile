@@ -119,6 +119,13 @@ function control(url) {
     case "/device/back":
       adb("shell", "input", "keyevent", "4");
       return "ok";
+    case "/device/kill-web": {
+      // 메모리가 부족할 때처럼 웹 화면 프로세스만 끝낸다. 에뮬레이터 이미지의 su로만 된다.
+      const before = adb("shell", "ps -A -o PID,NAME | grep sandboxed_process").toString();
+      adb("shell", "su 0 pkill -9 -f 'sandboxed_[p]rocess'");
+      console.log(`killed ${before.trim()}`);
+      return "ok";
+    }
     case "/device/focus": {
       const text = adb("shell", "dumpsys", "window").toString();
       return /mCurrentFocus=.*/.exec(text)?.[0] ?? "";

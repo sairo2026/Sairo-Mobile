@@ -383,8 +383,10 @@ jobs:
         run: |
           # Only this simulator build may reach the test server on the same device over HTTP.
           /usr/libexec/PlistBuddy -c 'Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true' ios/Runner/Info.plist
-          flutter test integration_test/shell_test.dart --flavor internal -d "$SIM_UDID"
-          flutter test integration_test/web_app_test.dart --flavor internal -d "$SIM_UDID" --dart-define=WEB_ORIGIN=http://localhost:3000
+          failed=0
+          flutter test integration_test/shell_test.dart --flavor internal -d "$SIM_UDID" || failed=1
+          flutter test integration_test/web_app_test.dart --flavor internal -d "$SIM_UDID" --dart-define=WEB_ORIGIN=http://localhost:3000 || failed=1
+          exit $failed
       - name: Keep screenshots of synthetic data and server logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -102,6 +102,9 @@ const number = (url, name) => {
   return String(value);
 };
 
+/** 웹 화면이 알려 준 누를 자리(CSS 픽셀). */
+let point = null;
+
 function control(url) {
   switch (url.pathname) {
     case "/device/shot": {
@@ -116,6 +119,16 @@ function control(url) {
     case "/device/tap":
       adb("shell", "input", "tap", number(url, "x"), number(url, "y"));
       return "ok";
+    case "/device/tap-point": {
+      const target = point;
+      point = null;
+      if (!target) return null;
+      if (!target.hit) throw new Error("다른 요소가 가리고 있습니다");
+      const ratio = Number(number(url, "ratio"));
+      adb("shell", "input", "tap", String(Math.round(target.x * ratio)),
+        String(Math.round(target.y * ratio) + Number(number(url, "top"))));
+      return "ok";
+    }
     case "/device/back":
       adb("shell", "input", "keyevent", "4");
       return "ok";
@@ -149,8 +162,18 @@ createServer(async (request, response) => {
     if (url.pathname === "/api/__report") {
       console.log(`REPORT ${(await readBody(request)).toString().slice(0, 4000)}`);
       response.writeHead(204).end();
+    } else if (url.pathname === "/api/__point") {
+      point = JSON.parse((await readBody(request)).toString());
+      response.writeHead(204).end();
     } else if (url.pathname.startsWith("/device/") && DEVICE) {
-      response.end(control(url));
+      // 화면이 자리를 알려 주는 요청과 순서가 바뀔 수 있어 잠시 기다린다.
+      let answer = control(url);
+      for (let i = 0; answer === null && i < 20; i += 1) {
+        await new Promise((done) => setTimeout(done, 100));
+        answer = control(url);
+      }
+      if (answer === null) throw new Error("누를 자리를 받지 못했습니다");
+      response.end(answer);
     } else {
       await answerApi(request, response);
     }

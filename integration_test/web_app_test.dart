@@ -95,12 +95,46 @@ void main() {
     await pause(700);
   }
 
-  /// 화면에 있는 링크를 누른다. 접힌 메뉴 등으로 없으면 웹의 화면 이동을 쓴다.
-  Future<void> goTo(String path) async {
+  /// 요소를 누른다. Android는 기기에서 실제로 터치한다. 스크립트로만 누른 이동은
+  /// 사용자가 한 것으로 인정되지 않아 뒤로 가기에서 건너뛸 수 있기 때문이다.
+  Future<void> press(String element) async {
+    if (!Platform.isAndroid) return run('$element.click()');
     await run(
-      '(function(){var a=document.querySelector(\'a[href="$path"]\');'
-      'if(a)a.click();else window.next.router.push("$path")})()',
+      '$element.scrollIntoView('
+      '{block:"center",inline:"center",behavior:"instant"})',
     );
+    await pause(600);
+    await run(
+      '(function(){var e=$element,r=e.getBoundingClientRect(),'
+      'x=(r.left+r.right)/2,y=(r.top+r.bottom)/2,'
+      'h=document.elementFromPoint(x,y);'
+      'fetch("/api/__point",{method:"POST",body:JSON.stringify('
+      '{x:x,y:y,hit:!!h&&(e.contains(h)||h.contains(e))})})})()',
+    );
+    final view = tester.view;
+    await device('tap-point', {
+      'top': '${view.padding.top.round()}',
+      'ratio': '${view.devicePixelRatio}',
+    });
+  }
+
+  /// Android는 기기의 뒤로 가기 단추를, iOS는 가장자리 밀기가 부르는 처리를 쓴다.
+  Future<void> back() async {
+    if (Platform.isAndroid) {
+      await device('back');
+    } else {
+      expect(await controller().goBack(), isTrue);
+    }
+  }
+
+  /// 화면에 있는 링크를 누른다. 없으면 웹의 화면 이동을 쓴다.
+  Future<void> goTo(String path) async {
+    final link = 'document.querySelector(\'a[href="$path"]\')';
+    if (await js('!!$link')) {
+      await press(link);
+    } else {
+      await run('window.next.router.push("$path")');
+    }
     await settled(path);
   }
 
@@ -109,7 +143,7 @@ void main() {
         'Array.from(document.querySelectorAll("a[href]")).filter('
         '(a)=>new RegExp("^$prefix/[0-9]+\$").test(a.getAttribute("href")))';
     await until('$prefix 목록의 링크', () => js('$links.length > 0'));
-    await run('$links[0].click()');
+    await press('$links[0]');
     await settled('$prefix/[0-9]+');
   }
 
@@ -158,7 +192,18 @@ void main() {
     );
   }
 
-  Future<void> signIn() async {
+  /// [keepSession]이면 앞 시험이 중간에 실패해 로그인이 남아 있어도 그대로 이어 간다.
+  Future<void> signIn({bool keepSession = false}) async {
+    if (keepSession) {
+      await until(
+        '첫 웹 화면',
+        () => js(
+          'document.readyState==="complete"&&(location.pathname==="/login"'
+          '||!!document.querySelector("nav[aria-label=\'주요 메뉴\']"))',
+        ),
+      );
+      if (!await js('location.pathname === "/login"')) return;
+    }
     await until('로그인 화면', () => js('location.pathname === "/login"'));
     await settled('/login');
     await run(
@@ -199,7 +244,7 @@ void main() {
     await openFirst('/customers');
     await fitsWidth('customer-detail');
     await shot('04-customer-detail');
-    expect(await controller().goBack(), isTrue);
+    await back();
     await settled('/customers');
 
     await goTo('/properties');
@@ -215,7 +260,7 @@ void main() {
     await openFirst('/coordinations');
     await fitsWidth('coordination-detail');
     await shot('08-coordination-detail');
-    expect(await controller().goBack(), isTrue);
+    await back();
     await settled('/coordinations');
 
     await goTo('/billing');
@@ -245,31 +290,12 @@ void main() {
     await settled('/properties/new');
     const input = 'document.querySelector(\'input[type=file][accept*="image"]\')';
     await until('사진 선택 칸', () => js('!!$input && !$input.disabled'));
-    await run('$input.closest("label").scrollIntoView({block:"center"})');
-    await pause(1000);
     if (Platform.isAndroid) {
-      final box = tester.getRect(find.byType(ShellScreen));
-      final view = tester.view;
-      // 스크립트로는 좌표를 받을 수 없어 화면을 위에서부터 훑어 칸의 중앙을 찾는다.
-      var row = -1;
-      for (var y = 10; y < box.height; y += 10) {
-        final hit = await js(
-          '(function(){var r=$input.closest("label").getBoundingClientRect();'
-          'return Math.abs((r.top+r.bottom)/2-$y)<=5})()',
-        );
-        if (hit) {
-          row = y;
-          break;
-        }
-      }
-      expect(row, greaterThan(0));
-      final top = view.padding.top;
-      final package = await device('focus');
-      expect(package, contains('agency.sairo.sairo_mobile.internal'));
-      await device('tap', {
-        'x': '${(view.physicalSize.width / 2).round()}',
-        'y': '${(top + row * view.devicePixelRatio).round()}',
-      });
+      expect(
+        await device('focus'),
+        contains('agency.sairo.sairo_mobile.internal'),
+      );
+      await press('$input.closest("label")');
       await until('Android 파일 선택 창', () async {
         final focus = await device('focus');
         return focus.contains('mCurrentFocus=Window') &&
@@ -283,7 +309,8 @@ void main() {
             (await device('focus')).contains('agency.sairo.sairo_mobile'),
       );
     } else {
-      await run('$input.click()');
+      await run('$input.closest("label").scrollIntoView({block:"center"})');
+      await press(input);
       await pause(2500);
       await shot('11-photo-picker');
     }
@@ -326,7 +353,7 @@ void main() {
     (t) async {
       tester = t;
       await start();
-      await signIn();
+      await signIn(keepSession: true);
       await goTo('/properties');
       final epoch = controller().epoch;
       await device('kill-web');
@@ -345,7 +372,7 @@ void main() {
     await device('font', {'scale': '2'});
     addTearDown(() => device('font', {'scale': '1'}));
     await start();
-    await signIn();
+    await signIn(keepSession: true);
     await goTo('/home');
     if (Platform.isIOS) {
       await run('localStorage.setItem("sairo-text-size", "xlarge")');

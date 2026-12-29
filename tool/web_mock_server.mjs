@@ -32,7 +32,8 @@ const { handlers } = await vite.ssrLoadModule("/src/mocks/handlers/index.ts");
 const auth = await vite.ssrLoadModule("/src/mocks/handlers/auth.ts");
 const { applyDemoSeed } = await vite.ssrLoadModule("/src/mocks/demo/apply.ts");
 applyDemoSeed({ storedRole: "OWNER" });
-const owner = auth.getMockAuthContext();
+// 시연 자료는 대표 기준으로 채우지만 로그인 상태의 역할은 바꾸지 않아 여기서 맞춘다.
+const owner = { ...auth.MOCK_ACTIVE_CONTEXT, role: "OWNER" };
 
 /** 로그인한 세션. 웹의 모의 응답에는 쿠키가 없어 여기서 확인한다. */
 let session = null;

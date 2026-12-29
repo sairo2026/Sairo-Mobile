@@ -91,7 +91,11 @@ sealed class AppConfig {
     if (webOrigin.isEmpty) {
       return const ConfigProblem(ConfigProblemKind.webOriginMissing);
     }
-    final origin = parseOrigin(webOrigin, allowLoopbackHttp: !release);
+    // 같은 기기의 평문 시험 서버는 시험(internal) flavor의 디버그 빌드에서만 연다.
+    final origin = parseOrigin(
+      webOrigin,
+      allowLoopbackHttp: flavor == 'internal' && !release,
+    );
     if (origin == null) {
       return const ConfigProblem(ConfigProblemKind.webOriginInvalid);
     }

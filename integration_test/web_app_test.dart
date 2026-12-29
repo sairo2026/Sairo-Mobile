@@ -1,0 +1,354 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sairo_mobile/main.dart' as app;
+import 'package:sairo_mobile/shell/app_environment.dart';
+import 'package:sairo_mobile/shell/shell_controller.dart';
+import 'package:sairo_mobile/shell/shell_screen.dart';
+
+/// 실제 사이로 웹(Sairo-FE의 고정 커밋)을 앱으로 열어 주요 화면을 확인한다.
+/// 웹과 모의 서버는 CI 러너 안에서만 돈다(tool/web_mock_server.mjs). 합성 계정과 자료만 쓴다.
+const _webOrigin = String.fromEnvironment('WEB_ORIGIN');
+final _device = Uri.parse('http://localhost:8080');
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  late WidgetTester tester;
+  ShellController controller() => tester
+      .state<ShellScreenState>(find.byType(ShellScreen, skipOffstage: false))
+      .controller;
+
+  Future<bool> js(String script) async =>
+      await controller().engine?.evaluateFlag(script) ?? false;
+  Future<void> run(String script) => controller().engine!.evaluate(script);
+
+  Future<String> device(String action, [Map<String, String>? query]) async {
+    final client = HttpClient();
+    try {
+      final request = await client.getUrl(
+        _device.replace(path: '/device/$action', queryParameters: query),
+      );
+      final response = await request.close();
+      final body = await utf8.decodeStream(response);
+      if (response.statusCode != 200) fail('device/$action: $body');
+      return body;
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> pause([int milliseconds = 500]) =>
+      tester.pump(Duration(milliseconds: milliseconds));
+  Future<void> shot(String name) async {
+    await pause();
+    await device('shot', {'name': name});
+  }
+
+  Future<void> report(String label, String expression) => run(
+    'fetch("/api/__report",{method:"POST",body:JSON.stringify('
+    '{label:${jsonEncode(label)},value:$expression})})',
+  );
+
+  Future<void> until(
+    String what,
+    FutureOr<bool> Function() check, {
+    int seconds = 45,
+  }) async {
+    final deadline = DateTime.now().add(Duration(seconds: seconds));
+    while (DateTime.now().isBefore(deadline)) {
+      await pause(200);
+      try {
+        if (await check()) return;
+      } on Exception {
+        // 화면이 바뀌는 중에는 스크립트를 실행할 수 없다. 다시 확인한다.
+      }
+    }
+    try {
+      await report(
+        'timeout: $what',
+        '{href:location.href,text:document.body.innerText.slice(0,1500)}',
+      );
+      await shot('failure');
+    } on Object {
+      // 원래 실패를 알리는 것이 먼저다.
+    }
+    fail('시간 안에 확인하지 못했습니다: $what (failure=${controller().failure})');
+  }
+
+  /// 해당 주소에서 자료까지 다 불러왔는지.
+  Future<void> settled(String path) async {
+    await until(
+      path,
+      () => js(
+        '(function(){var m=document.querySelector("main")||document.body;'
+        'return new RegExp(${jsonEncode('^$path\$')}).test(location.pathname)'
+        '&&document.readyState==="complete"'
+        '&&!document.querySelector("[aria-busy=true]")'
+        '&&m.innerText.trim().length>20})()',
+      ),
+    );
+    await pause(700);
+  }
+
+  /// 화면에 있는 링크를 누른다. 접힌 메뉴 등으로 없으면 웹의 화면 이동을 쓴다.
+  Future<void> goTo(String path) async {
+    await run(
+      '(function(){var a=document.querySelector(\'a[href="$path"]\');'
+      'if(a)a.click();else window.next.router.push("$path")})()',
+    );
+    await settled(path);
+  }
+
+  Future<void> openFirst(String prefix) async {
+    final links =
+        'Array.from(document.querySelectorAll("a[href]")).filter('
+        '(a)=>new RegExp("^$prefix/[0-9]+\$").test(a.getAttribute("href")))';
+    await until('$prefix 목록의 링크', () => js('$links.length > 0'));
+    await run('$links[0].click()');
+    await settled('$prefix/[0-9]+');
+  }
+
+  /// 가로로 넘친 요소가 없는지. 표처럼 스스로 가로로 넘기는 영역 안은 뺀다.
+  Future<void> fitsWidth(String label) async {
+    const overflow =
+        '(function(){var w=document.documentElement.clientWidth;'
+        'var bad=Array.from(document.body.querySelectorAll("*")).filter(function(e){'
+        'var r=e.getBoundingClientRect();'
+        'if(r.width===0||r.height===0||(r.right<=w+1&&r.left>=-1))return false;'
+        'for(var p=e;p&&p!==document.body;p=p.parentElement){'
+        'var s=getComputedStyle(p);'
+        'if(p!==e&&s.overflowX!=="visible")return false;'
+        'if(s.position==="fixed"||s.clipPath!=="none"||s.clip!=="auto")return false}'
+        'return true});'
+        'return{width:w,scroll:document.documentElement.scrollWidth,'
+        'bad:bad.slice(0,5).map((e)=>e.tagName+"."+String(e.className).slice(0,80)'
+        '+" "+Math.round(e.getBoundingClientRect().right)+" "'
+        '+(e.textContent||"").trim().slice(0,30))}})()';
+    await report(label, overflow);
+    final fits = await js(
+      '(function(){var r=$overflow;'
+      'return r.scroll<=r.width+1&&r.bad.length===0})()',
+    );
+    if (!fits) {
+      await shot('overflow');
+      await pause(1000);
+    }
+    expect(fits, isTrue, reason: '$label 화면이 가로로 넘칩니다(REPORT 기록 참고).');
+  }
+
+  Future<void> start() async {
+    final config = AppConfig.resolve(
+      flavor: appFlavor,
+      release: false,
+      webOrigin: _webOrigin,
+    );
+    expect(appFlavor, 'internal');
+    expect(config, isA<ShellConfig>());
+    expect((config as ShellConfig).channel, AppChannel.test);
+    expect(config.webOrigin.host, 'localhost');
+    await tester.pumpWidget(app.buildApp(config));
+    await until(
+      '첫 화면',
+      () => find.byType(ShellScreen).evaluate().isNotEmpty,
+    );
+  }
+
+  Future<void> signIn() async {
+    await until('로그인 화면', () => js('location.pathname === "/login"'));
+    await settled('/login');
+    await run(
+      '(function(){var a=document.querySelector(\'a[href^="/login/email"]\');'
+      'if(a)a.click();else window.next.router.push("/login/email")})()',
+    );
+    await settled('/login/email');
+    await run(
+      '(function(){function put(s,v){var e=document.querySelector(s);'
+      'Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")'
+      '.set.call(e,v);e.dispatchEvent(new Event("input",{bubbles:true}))}'
+      'put("input[autocomplete=username]","agent@example.com");'
+      'put("input[autocomplete=current-password]","mock-password-1");'
+      'document.querySelector("form").requestSubmit()})()',
+    );
+    await settled('/home');
+  }
+
+  testWidgets('합성 계정으로 로그인해 주요 업무 화면을 쓰고 로그아웃한다', (t) async {
+    tester = t;
+    await device('font', {'scale': '1'});
+    await start();
+
+    await until('로그인 화면', () => js('location.pathname === "/login"'));
+    await settled('/login');
+    expect(await js('window.__SAIRO_APP__.shell === 1'), isTrue);
+    await fitsWidth('login');
+    await shot('01-login');
+    await signIn();
+    await fitsWidth('home');
+    await shot('02-home');
+
+    await goTo('/customers');
+    await fitsWidth('customers');
+    await shot('03-customers');
+    await openFirst('/customers');
+    await fitsWidth('customer-detail');
+    await shot('04-customer-detail');
+    expect(await controller().goBack(), isTrue);
+    await settled('/customers');
+
+    await goTo('/properties');
+    await fitsWidth('properties');
+    await shot('05-properties');
+    await openFirst('/properties');
+    await fitsWidth('property-detail');
+    await shot('06-property-detail');
+
+    await goTo('/coordinations');
+    await fitsWidth('coordinations');
+    await shot('07-coordinations');
+    await openFirst('/coordinations');
+    await fitsWidth('coordination-detail');
+    await shot('08-coordination-detail');
+    expect(await controller().goBack(), isTrue);
+    await settled('/coordinations');
+
+    await goTo('/billing');
+    await until('구독 상태', () => js('/구독/.test(document.body.innerText)'));
+    await fitsWidth('billing');
+    await shot('09-billing');
+
+    // 화면 회전: 같은 화면이 남고 가로로 넘치지 않는다.
+    await run('window.rotationMarker = 1');
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.landscapeLeft,
+    ]);
+    await until('가로 화면', () => js('innerWidth > innerHeight'));
+    await pause(1000);
+    expect(
+      await js('rotationMarker === 1 && location.pathname === "/billing"'),
+      isTrue,
+    );
+    await fitsWidth('billing-landscape');
+    await shot('10-billing-landscape');
+    await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    await until('세로 화면', () => js('innerWidth < innerHeight'));
+    await pause(1000);
+
+    // 매물 사진 파일 선택 창
+    await run('window.next.router.push("/properties/new")');
+    await settled('/properties/new');
+    const input = 'document.querySelector(\'input[type=file][accept*="image"]\')';
+    await until('사진 선택 칸', () => js('!!$input && !$input.disabled'));
+    await run('$input.closest("label").scrollIntoView({block:"center"})');
+    await pause(1000);
+    if (Platform.isAndroid) {
+      final box = tester.getRect(find.byType(ShellScreen));
+      final view = tester.view;
+      // 스크립트로는 좌표를 받을 수 없어 화면을 위에서부터 훑어 칸의 중앙을 찾는다.
+      var row = -1;
+      for (var y = 10; y < box.height; y += 10) {
+        final hit = await js(
+          '(function(){var r=$input.closest("label").getBoundingClientRect();'
+          'return Math.abs((r.top+r.bottom)/2-$y)<=5})()',
+        );
+        if (hit) {
+          row = y;
+          break;
+        }
+      }
+      expect(row, greaterThan(0));
+      final top = view.padding.top;
+      final package = await device('focus');
+      expect(package, contains('agency.sairo.sairo_mobile.internal'));
+      await device('tap', {
+        'x': '${(view.physicalSize.width / 2).round()}',
+        'y': '${(top + row * view.devicePixelRatio).round()}',
+      });
+      await until('Android 파일 선택 창', () async {
+        final focus = await device('focus');
+        return focus.contains('mCurrentFocus=Window') &&
+            !focus.contains('agency.sairo.sairo_mobile');
+      });
+      await shot('11-photo-picker');
+      await device('back');
+      await until(
+        '앱으로 복귀',
+        () async =>
+            (await device('focus')).contains('agency.sairo.sairo_mobile'),
+      );
+    } else {
+      await run('$input.click()');
+      await pause(2500);
+      await shot('11-photo-picker');
+    }
+    expect(await js('location.pathname === "/properties/new"'), isTrue);
+
+    // 로그아웃하면 이전 화면으로 돌아갈 수 없다.
+    await controller().engine!.load(Uri.parse('$_webOrigin/home'));
+    await settled('/home');
+    final epoch = controller().epoch;
+    await run(
+      'Array.from(document.querySelectorAll("button[aria-controls]"))'
+      '.find((b)=>b.innerText.includes("내 계정")).click()',
+    );
+    const logout =
+        'Array.from(document.querySelectorAll("button"))'
+        '.find((b)=>b.innerText.trim()==="로그아웃")';
+    await until('로그아웃 단추', () => js('!!$logout'));
+    await run('$logout.click()');
+    await until(
+      '기기 자료 정리',
+      () =>
+          controller().epoch > epoch &&
+          controller().phase == ShellPhase.ready &&
+          controller().engine != null,
+    );
+    await until('로그인 화면', () => js('location.pathname === "/login"'));
+    expect(await controller().engine!.canGoBack(), isFalse);
+    expect(
+      await js('!localStorage.getItem("sairo:session-principal:member")'),
+      isTrue,
+    );
+    await controller().engine!.load(Uri.parse('$_webOrigin/customers'));
+    await until('다시 로그인 화면', () => js('location.pathname === "/login"'));
+    await settled('/login');
+    await shot('12-after-logout');
+  }, timeout: const Timeout(Duration(minutes: 12)));
+
+  testWidgets('큰 글꼴에서 주요 화면이 가로로 넘치지 않는다', (t) async {
+    tester = t;
+    // Android는 기기 글꼴 크기를 웹에 반영한다. iOS는 반영하지 않아 웹의 글자 크기 설정도 함께 켠다.
+    await device('font', {'scale': '2'});
+    addTearDown(() => device('font', {'scale': '1'}));
+    await start();
+    await signIn();
+    if (Platform.isIOS) {
+      await run('localStorage.setItem("sairo-text-size", "xlarge")');
+      await controller().engine!.load(Uri.parse('$_webOrigin/home'));
+      await settled('/home');
+      expect(
+        await js('document.documentElement.dataset.textSize === "xlarge"'),
+        isTrue,
+      );
+    }
+    await fitsWidth('large-home');
+    await shot('20-large-home');
+    await goTo('/customers');
+    await fitsWidth('large-customers');
+    await shot('21-large-customers');
+    await goTo('/properties');
+    await fitsWidth('large-properties');
+    await shot('22-large-properties');
+    await goTo('/coordinations');
+    await fitsWidth('large-coordinations');
+    await shot('23-large-coordinations');
+    await goTo('/billing');
+    await fitsWidth('large-billing');
+    await shot('24-large-billing');
+  }, timeout: const Timeout(Duration(minutes: 8)));
+}

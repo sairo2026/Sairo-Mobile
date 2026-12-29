@@ -12,6 +12,7 @@ import 'package:sairo_mobile/shell/shell_controller.dart';
 import 'package:sairo_mobile/shell/shell_engine.dart';
 import 'package:sairo_mobile/shell/shell_native.dart';
 import 'package:sairo_mobile/shell/shell_screen.dart';
+import 'package:sairo_mobile/shell/url_policy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 실제 Android WebView·iOS WKWebView로 확인한다. 같은 기기 안의 시험 서버만 쓰고 사이로 서버에는 연결하지 않는다.
@@ -67,7 +68,11 @@ void main() {
     ),
   );
 
-  Future<void> open(WidgetTester tester, {Uri? origin}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    Uri? origin,
+    UrlPolicy? policy,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildSairoTheme(),
@@ -75,6 +80,7 @@ void main() {
           key: screen,
           services: ShellServices(
             webOrigin: origin ?? site.origin,
+            policy: policy,
             native: native,
             opener: opener,
             presentFile: (DownloadedFile file) async {
@@ -161,6 +167,100 @@ void main() {
     expect(await js('location.hostname === "127.0.0.1"'), isFalse);
     await close(tester);
   });
+
+  testWidgets('프레임 안에서 카드 앱을 열어도 프레임이 깨지지 않고 앱이 처리한다', (tester) async {
+    await open(tester);
+    await onPage(tester, '/home');
+    await controller().engine!.load(site.origin.replace(path: '/app-frame'));
+    await onPage(tester, '/app-frame');
+    await until(
+      tester,
+      '프레임의 카드 앱 실행',
+      () => opener.opened.contains('supertoss://pay?x=1'),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(
+      await js(
+        'document.querySelector("iframe").contentDocument.title === "card"',
+      ),
+      isTrue,
+      reason: '프레임이 오류 화면으로 바뀌었다',
+    );
+    await close(tester);
+  });
+
+  testWidgets('결제 흐름의 다른 출처 화면에는 앱 통로가 없고 돌아오면 허용 목록으로 돌아간다', (
+    tester,
+  ) async {
+    // 토스와 카드사 대신 예시용 공개 사이트를 쓴다. 결제 정보나 개인정보를 보내지 않는다.
+    const start = 'https://example.com/';
+    const issuer = 'https://www.iana.org/help/example-domains';
+    await open(
+      tester,
+      policy: UrlPolicy(
+        webOrigin: site.origin,
+        testPaymentHosts: const {'example.com'},
+      ),
+    );
+    await onPage(tester, '/home');
+    await controller().engine!.load(site.origin.replace(path: '/billing/card'));
+    await onPage(tester, '/billing/card');
+    await run('location.href = ${jsonEncode(start)}');
+    await until(tester, '결제창', () => js('location.host === "example.com"'));
+    expect(controller().paymentOpen, isTrue);
+    await run('location.href = ${jsonEncode(issuer)}');
+    await until(
+      tester,
+      '카드사 화면',
+      () => js(
+        'location.host === "www.iana.org" && document.readyState === "complete"',
+      ),
+    );
+    expect(controller().externalHost, 'www.iana.org');
+    expect(find.text('www.iana.org'), findsOneWidget);
+    expect(
+      await js(
+        '!window.__sairoShell && !window.__SAIRO_APP__ && '
+        '!window.SairoShellNative',
+      ),
+      isTrue,
+    );
+    // iOS는 통로 이름이 모든 화면에 보인다. 보내도 출처가 달라 버려야 한다.
+    final epoch = controller().epoch;
+    await run(
+      '(function(){var h=window.webkit&&webkit.messageHandlers&&'
+      'webkit.messageHandlers.SairoShellNative;if(h)h.postMessage('
+      'JSON.stringify({v:1,name:"session",args:{type:"signed-out"}}));})()',
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(controller().epoch, epoch);
+
+    await tester.tap(find.text('사이로로 돌아가기'));
+    await onPage(tester, '/billing/card');
+    expect(controller().paymentOpen, isFalse);
+    expect(opener.opened, isEmpty);
+    await run('location.href = ${jsonEncode(issuer)}');
+    await until(tester, '기본 브라우저', () => opener.opened.contains(issuer));
+    expect(await js('location.pathname === "/billing/card"'), isTrue);
+    await close(tester);
+  });
+
+  testWidgets(
+    'Android 웹 화면 프로세스가 꺼져도 앱은 살아 있고 보던 화면을 다시 연다',
+    (tester) async {
+      await open(tester);
+      await onPage(tester, '/home');
+      await run('document.getElementById("next").click()');
+      await onPage(tester, '/tasks');
+      final epoch = controller().epoch;
+      await controller().engine!.load(Uri.parse('chrome://crash'));
+      await until(tester, '새 화면', () => controller().epoch > epoch + 1);
+      await onPage(tester, '/tasks');
+      expect(controller().failure, isNull);
+      await close(tester);
+    },
+    skip: !Platform.isAndroid,
+  );
 
   testWidgets('새 창 링크는 겹쳐 열고 닫으면 원래 화면이 남는다', (tester) async {
     await open(tester);
@@ -389,6 +489,18 @@ class TestSite {
           ..contentType = ContentType('application', 'pdf')
           ..set('content-disposition', 'attachment; filename="big.pdf"');
         response.add(List.filled(bigSize, 65));
+      case '/card-frame':
+        response.headers.contentType = ContentType.html;
+        response.write(
+          '<!doctype html><title>card</title><script>'
+          'setTimeout(()=>{location.href="supertoss://pay?x=1"},300)</script>',
+        );
+      case '/app-frame':
+        response.headers.contentType = ContentType.html;
+        response.write(
+          '<!doctype html><title>app</title>'
+          '<iframe src="/card-frame"></iframe>',
+        );
       case '/frame':
         response.headers.contentType = ContentType.html;
         response.write(_frame);

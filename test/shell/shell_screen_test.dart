@@ -1,12 +1,20 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sairo_mobile/app/theme.dart';
+import 'package:sairo_mobile/shell/session_cleaner.dart';
+import 'package:sairo_mobile/shell/shell_controller.dart';
 import 'package:sairo_mobile/shell/shell_engine.dart';
 import 'package:sairo_mobile/shell/shell_native.dart';
 import 'package:sairo_mobile/shell/shell_screen.dart';
+import 'package:sairo_mobile/shell/url_policy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
+
+class _NoUi extends Fake implements ShellUi {
+  @override
+  void showNotice(String message) {}
+}
 
 void main() {
   late ShellBench bench;
@@ -110,13 +118,120 @@ void main() {
   testWidgets('웹 화면이 꺼지면 한 번은 다시 열고 반복되면 안내한다', (tester) async {
     await open(tester);
     bench.engine.arrive('/tasks');
-    bench.engine.events.onFailure(LoadFailure.crashed, null);
-    await tester.pump();
-    expect(bench.engine.loaded.last, '$testOrigin/tasks');
+    final first = bench.engine;
+    Future<void> crash() async {
+      bench.engine.events.onFailure(LoadFailure.crashed, null);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    await crash();
+    expect(first.closed, isTrue);
+    expect(bench.engines, hasLength(2));
+    expect(bench.engine.loaded, ['$testOrigin/tasks']);
     expect(find.text('화면이 중단됐습니다'), findsNothing);
-    bench.engine.events.onFailure(LoadFailure.crashed, null);
-    await tester.pump();
+    await crash();
+    expect(bench.engines, hasLength(2));
     expect(find.text('화면이 중단됐습니다'), findsOneWidget);
+    await tester.tap(find.text('다시 시도'));
+    await tester.pump();
+    await tester.pump();
+    expect(bench.engines, hasLength(3));
+  });
+
+  group('결제 흐름', () {
+    const toss = 'https://payment-gateway.tosspayments.com/start';
+    const issuer = 'https://pay.card.example.com/auth';
+
+    Future<bool> go(String url, {bool main = true}) async =>
+        bench.engine.events.onNavigation(url, isMainFrame: main);
+    Future<void> startPayment(WidgetTester tester) async {
+      await open(tester);
+      bench.engine.arrive('/billing/card');
+      expect(await go(toss), isTrue);
+      bench.engine.events.onPageStarted(toss);
+      await tester.pump();
+    }
+
+    testWidgets('결제창에서 넘어간 카드사 화면만 앱 안에서 잇고 돌아오면 끝낸다', (tester) async {
+      await startPayment(tester);
+      expect(await go(issuer), isTrue);
+      bench.engine.events.onPageStarted(issuer);
+      await tester.pump();
+      expect(find.text('pay.card.example.com'), findsOneWidget);
+      expect(await go('http://pay.card.example.com/'), isFalse);
+      expect(await go('javascript:alert(1)'), isFalse);
+      expect(await go('unknownapp://x'), isFalse);
+      bench.engine.arrive('/billing/card/result?code=x');
+      await tester.pump();
+      expect(find.text('pay.card.example.com'), findsNothing);
+      expect(await go(issuer), isFalse);
+      expect(bench.opener.opened.last, issuer);
+    });
+
+    testWidgets('구독 화면에서 시작하지 않으면 결제 흐름으로 보지 않는다', (tester) async {
+      await open(tester);
+      bench.engine.arrive('/billing/card');
+      expect(await go(issuer), isFalse);
+      bench.engine.arrive('/customers');
+      expect(await go(toss), isTrue);
+      bench.engine.events.onPageStarted(toss);
+      expect(await go(issuer), isFalse);
+      bench.engine.arrive('/billing/card');
+      // 하위 프레임이 결제창을 불러도 시작하지 않는다.
+      expect(await go(toss, main: false), isTrue);
+      expect(await go(issuer), isFalse);
+    });
+
+    testWidgets('카드사 화면이 보낸 메시지는 받지 않는다', (tester) async {
+      await startPayment(tester);
+      bench.engine.events.onPageStarted(issuer);
+      final issuerOrigin = Uri.parse(issuer).origin;
+      bench.engine
+        ..post('session', {'type': 'signed-out'}, issuerOrigin)
+        ..post('window.open', {'url': 'https://evil.example/'}, issuerOrigin);
+      await tester.pump(const Duration(seconds: 2));
+      expect(bench.engines, hasLength(1));
+      expect(bench.log, isNot(contains('clearWebData')));
+      expect(bench.opener.opened, isEmpty);
+    });
+
+    testWidgets('사용자가 그만두면 구독 화면으로 돌아간다', (tester) async {
+      await startPayment(tester);
+      await tester.tap(find.text('사이로로 돌아가기'));
+      await tester.pump();
+      expect(bench.engine.loaded.last, '$testOrigin/billing/card');
+    });
+
+    testWidgets('제한 시간이 지나면 처음 허용 목록으로 돌아간다', (tester) async {
+      var now = DateTime(2027);
+      final controller = ShellController(
+        policy: UrlPolicy(webOrigin: Uri.parse(testOrigin)),
+        createEngine: bench.services.createEngine,
+        native: bench.native,
+        opener: bench.opener,
+        cleaner: SessionCleaner(
+          native: bench.native,
+          push: bench.push,
+          lastSection: bench.services.lastSection,
+        ),
+        lastSection: bench.services.lastSection,
+        push: bench.push,
+        ui: _NoUi(),
+        now: () => now,
+      );
+      await controller.start();
+      bench.engine.arrive('/billing/card');
+      await go(toss);
+      bench.engine.events.onPageStarted(toss);
+      now = now.add(ShellController.paymentLimit - const Duration(seconds: 1));
+      expect(await go(issuer), isTrue);
+      now = now.add(const Duration(seconds: 2));
+      expect(await go(issuer), isFalse);
+      bench.engine.events.onPageStarted(issuer);
+      expect(controller.failure, LoadFailure.blocked);
+      controller.dispose();
+    });
   });
 
   testWidgets('보안 통로를 붙일 수 없는 기기에서는 웹을 열지 않는다', (tester) async {

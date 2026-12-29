@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:material_ui/material_ui.dart';
 
+import '../app/theme.dart';
 import '../core/widgets/status_views.dart';
 import 'download_assembler.dart';
 import 'external_opener.dart';
@@ -27,7 +28,9 @@ class ShellServices {
     LastSectionStore? lastSection,
     ShellEngineFactory? createEngine,
     this.presentFile,
-  }) : lastSection = lastSection ?? LastSectionStore(),
+    UrlPolicy? policy,
+  }) : policy = policy ?? UrlPolicy(webOrigin: webOrigin),
+       lastSection = lastSection ?? LastSectionStore(),
        createEngine =
            createEngine ??
            ((events) => WebViewEngine.create(
@@ -37,6 +40,7 @@ class ShellServices {
            ));
 
   final Uri webOrigin;
+  final UrlPolicy policy;
   final ShellNative native;
   final ExternalOpener opener;
   final PushGateway push;
@@ -80,7 +84,7 @@ class ShellScreenState extends State<ShellScreen> implements ShellUi {
     super.initState();
     final services = widget.services;
     controller = ShellController(
-      policy: UrlPolicy(webOrigin: services.webOrigin),
+      policy: services.policy,
       createEngine: services.createEngine,
       native: services.native,
       opener: services.opener,
@@ -335,7 +339,8 @@ class ShellScreenState extends State<ShellScreen> implements ShellUi {
     final engine = controller.engine;
     final failure = controller.failure;
     final progress = controller.progress;
-    return Stack(
+    final host = failure == null ? controller.externalHost : null;
+    final stack = Stack(
       fit: StackFit.expand,
       children: [
         if (engine != null)
@@ -365,7 +370,51 @@ class ShellScreenState extends State<ShellScreen> implements ShellUi {
         },
       ],
     );
+    return Column(
+      children: [
+        if (host != null)
+          _ExternalBar(
+            host: host,
+            onLeave: () => unawaited(controller.leaveExternal()),
+          ),
+        Expanded(child: stack),
+      ],
+    );
   }
+}
+
+/// 카카오·토스·카드사 화면의 실제 주소. 사용자가 비밀번호를 넣기 전에 어디인지 확인할 수 있게 한다.
+class _ExternalBar extends StatelessWidget {
+  const _ExternalBar({required this.host, required this.onLeave});
+
+  final String host;
+  final VoidCallback onLeave;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: SairoColors.surface,
+    child: Padding(
+      padding: const EdgeInsets.only(left: 16),
+      child: Row(
+        children: [
+          const Icon(Icons.lock_outline, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            // 길면 앞을 줄인다. 실제 소유자를 나타내는 뒷부분이 보여야 한다.
+            child: Text(
+              host,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textDirection: TextDirection.rtl,
+              textAlign: TextAlign.left,
+              semanticsLabel: '사이로 밖의 화면 $host',
+            ),
+          ),
+          TextButton(onPressed: onLeave, child: const Text('사이로로 돌아가기')),
+        ],
+      ),
+    ),
+  );
 }
 
 class _Cover extends StatelessWidget {

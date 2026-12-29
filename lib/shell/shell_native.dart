@@ -28,11 +28,19 @@ class ShellViewListener {
     required this.onMessage,
     required this.onDownload,
     required this.onMainFrameStatus,
+    required this.onFrameNavigation,
+    required this.onProcessGone,
   });
 
   final void Function(RawBridgeMessage message) onMessage;
   final void Function(DownloadRequest request) onDownload;
   final void Function(int status) onMainFrameStatus;
+
+  /// Android에서 하위 프레임이 다른 앱을 열려고 했다. 프레임의 이동은 네이티브가 이미 막았다.
+  final void Function(String url) onFrameNavigation;
+
+  /// Android의 웹 화면 프로세스가 종료됐다. 이 화면은 다시 쓸 수 없다.
+  final void Function() onProcessGone;
 }
 
 enum OpenAppResult { opened, notInstalled }
@@ -128,6 +136,10 @@ class MethodChannelShellNative implements ShellNative {
         if (args['status'] case final int status) {
           listener.onMainFrameStatus(status);
         }
+      case 'frameNavigation':
+        if (args['url'] case final String url) listener.onFrameNavigation(url);
+      case 'processGone':
+        listener.onProcessGone();
     }
   }
 

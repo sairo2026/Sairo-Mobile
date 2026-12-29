@@ -91,17 +91,64 @@ void main() {
     expect((ok as ShellConfig).webOrigin.toString(), 'https://trial.sairo.agency');
   });
 
-  test('같은 기기의 평문 시험 서버는 디버그 빌드에서만 허용한다', () {
-    const local = 'http://localhost:8080';
-    expect(
-      AppConfig.resolve(flavor: 'internal', release: false, webOrigin: local),
-      isA<ShellConfig>(),
+  test('같은 기기의 평문 시험 서버는 internal 디버그 빌드에서만 연다', () {
+    for (final local in ['http://localhost:3000', 'http://127.0.0.1:3000']) {
+      final config = AppConfig.resolve(
+        flavor: 'internal',
+        release: false,
+        webOrigin: local,
+      );
+      expect((config as ShellConfig).channel, AppChannel.test);
+      for (final (flavor, release) in [
+        ('internal', true),
+        ('production', false),
+        (null, false),
+        (null, true),
+      ]) {
+        expect(
+          problem(
+            AppConfig.resolve(
+              flavor: flavor,
+              release: release,
+              webOrigin: local,
+            ),
+          ),
+          ConfigProblemKind.webOriginInvalid,
+          reason: '$flavor $release',
+        );
+      }
+    }
+  });
+
+  test('정식 릴리스는 어떤 값을 넣어도 https 운영 원점 말고는 열지 않는다', () {
+    for (final other in [
+      'http://localhost:3000',
+      'https://localhost',
+      'http://app.sairo.agency',
+      'https://app.sairo.agency/',
+      'https://app.sairo.agency:8443',
+      'https://trial.sairo.agency',
+    ]) {
+      expect(
+        problem(
+          AppConfig.resolve(
+            flavor: 'production',
+            release: true,
+            webOrigin: other,
+          ),
+        ),
+        ConfigProblemKind.productionOverridden,
+        reason: other,
+      );
+    }
+    final config = AppConfig.resolve(
+      flavor: 'production',
+      release: true,
+      webOrigin: productionWebOrigin,
     );
     expect(
-      problem(
-        AppConfig.resolve(flavor: 'internal', release: true, webOrigin: local),
-      ),
-      ConfigProblemKind.webOriginInvalid,
+      (config as ShellConfig).webOrigin,
+      Uri.parse('https://app.sairo.agency'),
     );
   });
 

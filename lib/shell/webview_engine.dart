@@ -11,6 +11,9 @@ import 'shell_script.dart';
 /// 지금 화면의 최상위 문서를 다 불러왔는지.
 class _PageState {
   bool finished = false;
+
+  /// 웹 화면 프로세스가 종료돼 더 다룰 수 없다.
+  bool dead = false;
 }
 
 /// Android WebView와 iOS WKWebView를 여는 구현.
@@ -161,6 +164,11 @@ class WebViewEngine implements ShellEngine {
         onMainFrameStatus: (status) {
           if (status >= 500) events.onFailure(LoadFailure.server, pageUrl);
         },
+        onFrameNavigation: (url) => events.onNavigation(url, isMainFrame: false),
+        onProcessGone: () {
+          page.dead = true;
+          events.onFailure(LoadFailure.crashed, null);
+        },
       ),
     );
     // 브리지가 없으면 로그아웃을 알 수 없어 이전 자료를 지우지 못한다. 그런 기기에서는 열지 않는다.
@@ -233,6 +241,6 @@ class WebViewEngine implements ShellEngine {
   @override
   Future<void> close() async {
     await _native.detach(_viewId);
-    await _controller.loadRequest(Uri.parse('about:blank'));
+    if (!_page.dead) await _controller.loadRequest(Uri.parse('about:blank'));
   }
 }

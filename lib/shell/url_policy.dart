@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'app_schemes.dart';
 import 'intent_uri.dart';
 
@@ -30,7 +32,11 @@ class NavVerdict {
 
 /// 웹 화면이 옮겨 가려는 주소를 판정한다. 주소를 기록하거나 외부로 보내지 않는다.
 class UrlPolicy {
-  UrlPolicy({required this.webOrigin});
+  UrlPolicy({required this.webOrigin, this.testPaymentHosts = const {}});
+
+  /// 통합 시험이 토스 대신 쓰는 결제 시작 주소. 앱 코드에서는 넣지 않는다.
+  @visibleForTesting
+  final Set<String> testPaymentHosts;
 
   /// 로그인과 카드 등록 때문에 앱 안에서 열어야 하는 외부 화면.
   /// 이 출처에는 앱 기능 통로(브리지)가 연결되지 않는다.
@@ -61,14 +67,47 @@ class UrlPolicy {
     return uri != null && isWebOrigin(uri);
   }
 
-  static bool _isInAppPartner(Uri uri) {
-    if (!uri.isScheme('https') || uri.port != 443) return false;
+  static bool _isPlainHttps(Uri uri) =>
+      uri.isScheme('https') && uri.port == 443 && uri.userInfo.isEmpty;
+
+  /// 결제창 주소. 여기서부터 웹으로 돌아올 때까지가 결제 흐름이다.
+  bool isPaymentWindow(Uri uri) {
+    if (!_isPlainHttps(uri)) return false;
     final host = uri.host;
-    if (inAppHosts.contains(host)) return true;
-    return host.endsWith('.$_tossDomain') && !_tossExternalHosts.contains(host);
+    return testPaymentHosts.contains(host) ||
+        (host.endsWith('.$_tossDomain') && !_tossExternalHosts.contains(host));
   }
 
-  NavVerdict decide(String raw, {bool isMainFrame = true}) {
+  bool _isInAppPartner(Uri uri) =>
+      (_isPlainHttps(uri) && inAppHosts.contains(uri.host)) ||
+      isPaymentWindow(uri);
+
+  /// 결제창이 넘긴 카드사·본인확인 화면으로 볼 수 있는 주소.
+  /// 카드사 주소 목록은 공개되어 있지 않아 이름이 있는 공인 https 주소까지만 좁힌다.
+  static bool _canContinuePayment(Uri uri) {
+    if (!_isPlainHttps(uri)) return false;
+    final host = uri.host;
+    final isName =
+        host.contains('.') &&
+        !host.contains(':') &&
+        RegExp(r'\.[a-z][a-z0-9-]*$').hasMatch(host);
+    return isName &&
+        !host.endsWith('.local') &&
+        !host.endsWith('.localhost') &&
+        host != 'sairo.agency' &&
+        !host.endsWith('.sairo.agency') &&
+        !_tossExternalHosts.contains(host) &&
+        !_storeHosts.contains(host);
+  }
+
+  static const _storeHosts = {'play.google.com', 'apps.apple.com'};
+
+  /// [paymentOpen]은 결제 흐름이 진행 중인지다. 최상위 화면의 https 이동만 넓히고 나머지 판정은 같다.
+  NavVerdict decide(
+    String raw, {
+    bool isMainFrame = true,
+    bool paymentOpen = false,
+  }) {
     if (raw.isEmpty || raw.length > _maxLength) return NavVerdict.block;
     final uri = Uri.tryParse(raw);
     if (uri == null) return NavVerdict.block;
@@ -88,6 +127,7 @@ class UrlPolicy {
         return scheme == 'https' ? NavVerdict.inApp : NavVerdict.block;
       }
       if (_isInAppPartner(uri)) return NavVerdict.inApp;
+      if (paymentOpen && _canContinuePayment(uri)) return NavVerdict.inApp;
       return NavVerdict.external;
     }
 

@@ -66,6 +66,36 @@ void main() {
     }
   });
 
+  test('결제 흐름에서도 이름 있는 공인 https 화면까지만 넓힌다', () {
+    NavAction paying(String url, {bool main = true}) =>
+        policy.decide(url, isMainFrame: main, paymentOpen: true).action;
+    expect(paying('https://ansimclick.card.co.kr/x'), NavAction.inApp);
+    for (final url in [
+      'http://ansimclick.card.co.kr/',
+      'https://ansimclick.card.co.kr:8443/',
+      'https://192.168.0.1/',
+      'https://[::1]/',
+      'https://localhost/',
+      'https://router.local/',
+      'https://api.sairo.agency/',
+      'https://dashboard.tosspayments.com/',
+      'https://play.google.com/store/apps/details?id=x',
+    ]) {
+      expect(paying(url), NavAction.external, reason: url);
+    }
+    for (final url in [
+      'https://user:pw@card.co.kr/',
+      'file:///etc/hosts',
+      'content://x/1',
+      'javascript:alert(1)',
+      'data:text/html,x',
+      'unknownapp://x',
+    ]) {
+      expect(paying(url), NavAction.block, reason: url);
+    }
+    expect(policy.testPaymentHosts, isEmpty);
+  });
+
   test('파일·스크립트·데이터 주소는 막는다', () {
     for (final url in [
       'file:///data/data/agency.sairo.sairo_mobile/x',

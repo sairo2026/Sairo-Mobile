@@ -47,7 +47,12 @@ class ShellController extends ChangeNotifier {
     required this.ui,
     this.initialUrl,
     this.loginWait = const Duration(seconds: 1),
-  }) : _downloads = DownloadAssembler(native.temporaryDirectory);
+    DateTime Function()? now,
+  }) : _downloads = DownloadAssembler(native.temporaryDirectory),
+      _now = now ?? DateTime.now;
+
+  /// 카드 앱에서 인증하고 돌아올 시간을 준다. 지나면 처음 허용 목록으로 돌아간다.
+  static const paymentLimit = Duration(minutes: 15);
 
   final UrlPolicy policy;
   final ShellEngineFactory createEngine;
@@ -65,6 +70,7 @@ class ShellController extends ChangeNotifier {
   final Duration loginWait;
 
   final DownloadAssembler _downloads;
+  final DateTime Function() _now;
   final _subscriptions = <StreamSubscription<String>>[];
 
   ShellEngine? _engine;
@@ -86,7 +92,11 @@ class ShellController extends ChangeNotifier {
   bool _disposed = false;
   bool _sessionSeen = false;
   bool _rebuildPending = false;
-  bool _crashRecovered = false;
+  DateTime? _crashedAt;
+  DateTime? _paymentUntil;
+
+  /// 지금 열린 최상위 화면. 카카오·토스·카드사 화면도 담는다. [_current]는 사이로 화면만 담는다.
+  Uri? _top;
   Uri? _current;
   Uri? _retryTarget;
   Completer<Uri>? _loginReached;
@@ -94,6 +104,18 @@ class ShellController extends ChangeNotifier {
   Uri get _home => policy.webOrigin.replace(path: '/home');
   Uri get _login => policy.webOrigin.replace(path: '/login');
   bool get isWindow => initialUrl != null;
+
+  /// 결제창에서 시작해 사이로 화면으로 돌아오기 전이고 제한 시간이 지나지 않았다.
+  bool get paymentOpen {
+    final until = _paymentUntil;
+    return until != null && _now().isBefore(until);
+  }
+
+  /// 사이로 밖의 화면을 열고 있으면 그 호스트. 앱에는 주소창이 없어 화면이 이 값을 보여 준다.
+  String? get externalHost {
+    final top = _top;
+    return top == null || policy.isWebOrigin(top) ? null : top.host;
+  }
 
   Future<void> start() async {
     final popup = initialUrl;
@@ -123,8 +145,9 @@ class ShellController extends ChangeNotifier {
 
   Future<void> _open(Uri url) async {
     final epoch = ++_epoch;
-    _crashRecovered = false;
     _progress = 0;
+    _paymentUntil = null;
+    _top = null;
     bool alive() => !_disposed && epoch == _epoch;
     final ShellEngine created;
     try {
@@ -184,9 +207,14 @@ class ShellController extends ChangeNotifier {
   Future<void> openInPlace(Uri url) => _load(url);
 
   bool _decide(String url, {required bool isMainFrame}) {
-    final verdict = policy.decide(url, isMainFrame: isMainFrame);
+    final verdict = policy.decide(
+      url,
+      isMainFrame: isMainFrame,
+      paymentOpen: paymentOpen,
+    );
     switch (verdict.action) {
       case NavAction.inApp:
+        if (isMainFrame) _startPayment(url);
         return true;
       case NavAction.external:
         unawaited(_openExternal(url));
@@ -197,6 +225,20 @@ class ShellController extends ChangeNotifier {
     }
     return false;
   }
+
+  /// 사이로의 구독 화면에서 결제창으로 넘어갈 때만 결제 흐름을 시작한다.
+  void _startPayment(String url) {
+    final top = _top;
+    if (top != null &&
+        policy.isWebOrigin(top) &&
+        top.pathSegments.firstOrNull == 'billing' &&
+        policy.isPaymentWindow(Uri.parse(url))) {
+      _paymentUntil = _now().add(paymentLimit);
+    }
+  }
+
+  /// 사이로 밖의 화면을 그만두고 마지막 사이로 화면으로 돌아간다.
+  Future<void> leaveExternal() => _load(_current ?? _home);
 
   Future<void> _openExternal(String url) async {
     if (!await opener.open(url)) ui.showNotice('기본 브라우저를 열지 못했습니다.');
@@ -216,7 +258,7 @@ class ShellController extends ChangeNotifier {
     }
     final fallback = intent.fallback;
     if (fallback != null) {
-      switch (policy.decide(fallback).action) {
+      switch (policy.decide(fallback, paymentOpen: paymentOpen).action) {
         case NavAction.inApp:
           await _load(Uri.parse(fallback));
           return;
@@ -242,13 +284,20 @@ class ShellController extends ChangeNotifier {
     if (url == 'about:blank') return;
     _failure = null;
     final uri = Uri.tryParse(url);
-    if (policy.decide(url).action != NavAction.inApp) {
+    if (policy.decide(url, paymentOpen: paymentOpen).action !=
+        NavAction.inApp) {
       // 양식 전송(POST)처럼 이동 전에 물어보지 않는 경로로 허용하지 않은 주소에 도착했다.
       _retryTarget = _home;
+      _paymentUntil = null;
       _failure = LoadFailure.blocked;
       unawaited(_engine?.load(Uri.parse('about:blank')));
-    } else if (uri != null && policy.isWebOrigin(uri)) {
-      _retryTarget = uri;
+    } else if (uri != null) {
+      _top = uri;
+      if (policy.isWebOrigin(uri)) {
+        _retryTarget = uri;
+        // 성공·실패·취소와 관계없이 사이로 화면으로 돌아오면 끝난다.
+        _paymentUntil = null;
+      }
     }
     notifyListeners();
   }
@@ -257,6 +306,7 @@ class ShellController extends ChangeNotifier {
     final uri = Uri.tryParse(url);
     if (uri == null || !policy.isWebOrigin(uri)) return;
     _current = uri;
+    if (externalHost == null) _top = uri;
     if (_isEntryPath(uri)) {
       final waiting = _loginReached;
       if (waiting != null && !waiting.isCompleted) waiting.complete(uri);
@@ -277,16 +327,31 @@ class ShellController extends ChangeNotifier {
 
   void _onFailure(LoadFailure failure, String? url) {
     if (_failure == LoadFailure.blocked) return;
-    if (failure == LoadFailure.crashed && !_crashRecovered) {
-      // 메모리 부족으로 웹 화면만 꺼진 경우 한 번은 바로 다시 연다.
-      _crashRecovered = true;
-      unawaited(_engine?.load(_current ?? _home));
+    if (failure == LoadFailure.crashed) {
+      unawaited(_recover());
       return;
     }
     final uri = url == null ? null : Uri.tryParse(url);
     if (uri != null && policy.isWebOrigin(uri)) _retryTarget = uri;
     _failure = failure;
     notifyListeners();
+  }
+
+  /// 웹 화면 프로세스가 꺼지면 새 화면을 만든다. 1분 안에 되풀이되면 멈추고 안내한다.
+  Future<void> _recover() async {
+    final target = _current ?? _home;
+    final last = _crashedAt;
+    final now = _now();
+    _crashedAt = now;
+    await _retire(_engine);
+    if (_disposed) return;
+    if (last != null && now.difference(last) < const Duration(minutes: 1)) {
+      _retryTarget = target;
+      _failure = LoadFailure.crashed;
+      notifyListeners();
+      return;
+    }
+    await _open(target);
   }
 
   Future<void> retry() async {
@@ -301,7 +366,7 @@ class ShellController extends ChangeNotifier {
   Future<bool> goBack() async {
     final engine = _engine;
     if (engine == null || _phase != ShellPhase.ready) return false;
-    if (_failure == null && _current != null) {
+    if (_failure == null && externalHost == null && _current != null) {
       try {
         if (await engine.evaluateFlag(
           'window.__sairoShell && window.__sairoShell.closeDialog()',

@@ -156,6 +156,19 @@ class ShellBridge(private val activity: Activity, private val engine: FlutterEng
             result.success(false)
             return
         }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_VIEW_CLIENT)) {
+            val plugin = WebViewCompat.getWebViewClient(webView)
+            webView.webViewClient = ShellWebViewClient(
+                plugin,
+                onFrameNavigation = { url ->
+                    channel.invokeMethod("frameNavigation", mapOf("viewId" to id, "url" to url))
+                },
+                onProcessGone = {
+                    views.remove(id)
+                    channel.invokeMethod("processGone", mapOf("viewId" to id))
+                },
+            )
+        }
         val origins = setOf(origin)
         WebViewCompat.addWebMessageListener(webView, bridgeName, origins) { _, message, source, isMainFrame, _ ->
             if (!isMainFrame || source.toString() != origin) return@addWebMessageListener

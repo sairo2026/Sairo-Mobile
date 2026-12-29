@@ -51,12 +51,22 @@ void main() {
       for (final bad in [
         '.proceed(',
         'badCertificateCallback',
-        'onReceivedSslError',
         'serverTrust',
       ]) {
         expect(text, isNot(contains(bad)), reason: file.path);
       }
     }
+  });
+
+  test('인증서 오류는 플러그인의 중단 처리로 그대로 넘긴다', () {
+    final client = read(
+      'android/app/src/main/kotlin/agency/sairo/sairo_mobile/'
+      'ShellWebViewClient.kt',
+    );
+    expect(
+      client,
+      contains('plugin.onReceivedSslError(view, handler, error)'),
+    );
   });
 
   test('스크립트는 출처를 확인하고 쿠키를 읽지 않는다', () {
@@ -120,6 +130,8 @@ void main() {
         onMessage: (message) => received.add(message.data),
         onDownload: (request) => received.add(request.url),
         onMainFrameStatus: (status) => received.add('$status'),
+        onFrameNavigation: (url) => received.add('frame $url'),
+        onProcessGone: () => received.add('gone'),
       ),
     );
     Future<void> send(String method, Object? args) =>
@@ -140,8 +152,10 @@ void main() {
     await send('message', 'text');
     await send('download', {'viewId': 7, 'url': 'u'});
     await send('mainFrameStatus', {'viewId': 7, 'status': 503});
+    await send('frameNavigation', {'viewId': 7, 'url': 'supertoss://a'});
+    await send('processGone', {'viewId': 7});
     await native.detach(7);
     await send('message', good);
-    expect(received, ['m', 'u', '503']);
+    expect(received, ['m', 'u', '503', 'frame supertoss://a', 'gone']);
   });
 }

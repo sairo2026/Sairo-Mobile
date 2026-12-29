@@ -32,3 +32,8 @@ GoogleService-Info.plist
 .vscode/
 *.iml
 .DS_Store
+
+# CI가 받는 웹 소스와 화면 사진
+/sairo-web/
+/screenshots/
+/web-build.tgz

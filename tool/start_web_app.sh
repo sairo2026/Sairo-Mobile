@@ -13,5 +13,5 @@ for _ in $(seq 60); do
   fi
   sleep 1
 done
-tail -50 app-mock.log app-web.log
+for f in app-mock.log app-web.log; do echo "== $f"; tail -n 50 "$f"; done
 exit 1

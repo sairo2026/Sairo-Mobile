@@ -1,0 +1,240 @@
+import 'dart:convert';
+
+import 'bridge_message.dart';
+
+/// 네이티브가 승인된 출처의 최상위 문서에만 넣는 통로 이름.
+const bridgeObjectName = 'SairoShellNative';
+
+/// 웹이 앱 안에서 열렸는지 구분하는 사용자 에이전트 꼬리표.
+String shellUserAgentSuffix({
+  required String platform,
+  required String version,
+}) => 'SairoApp/$version ($platform; shell/${BridgeMessage.version})';
+
+/// 승인된 출처의 최상위 문서가 시작될 때 실행하는 스크립트.
+///
+/// 하는 일: 로그인·로그아웃 알림 전달, 파일 내려받기, 새 창·인쇄 요청 전달, 뒤로 가기 때 대화상자 닫기.
+/// 입력값·쿠키·저장소의 내용은 읽어 보내지 않는다.
+String buildShellScript({
+  required Uri webOrigin,
+  required String platform,
+  required String version,
+}) {
+  final config = jsonEncode({
+    'origin': webOrigin.origin,
+    'bridge': bridgeObjectName,
+    'v': BridgeMessage.version,
+    'maxBytes': BridgeMessage.maxFileBytes,
+    'app': {
+      'platform': platform,
+      'version': version,
+      'shell': BridgeMessage.version,
+    },
+  });
+  return '($_source)($config);';
+}
+
+const _source = r'''
+function (config) {
+  'use strict';
+  if (window.top !== window || window.location.origin !== config.origin) return;
+  if (window.__sairoShell) return;
+
+  function channel() {
+    if (window[config.bridge]) return window[config.bridge];
+    var handlers = window.webkit && window.webkit.messageHandlers;
+    return handlers ? handlers[config.bridge] : null;
+  }
+  function post(name, args) {
+    var target = channel();
+    if (!target) return false;
+    target.postMessage(JSON.stringify({ v: config.v, name: name, args: args || {} }));
+    return true;
+  }
+
+  Object.defineProperty(window, '__SAIRO_APP__', { value: Object.freeze(config.app) });
+
+  // 웹이 만든 임시 파일 주소와 원본을 짝지어 둔다. 웹이 주소를 해제하면 함께 버린다.
+  var blobs = new Map();
+  var createUrl = URL.createObjectURL.bind(URL);
+  var revokeUrl = URL.revokeObjectURL.bind(URL);
+  URL.createObjectURL = function (object) {
+    var url = createUrl(object);
+    if (object instanceof Blob) blobs.set(url, object);
+    return url;
+  };
+  URL.revokeObjectURL = function (url) {
+    blobs.delete(String(url));
+    revokeUrl(url);
+  };
+
+  var CHUNK = 240000;
+  var serial = 0;
+
+  function fail(reason) {
+    post('download.error', { reason: reason });
+  }
+  function send(blob, name) {
+    if (blob.size > config.maxBytes) return fail('tooLarge');
+    serial += 1;
+    var id = 'd' + Date.now().toString(36) + serial.toString(36);
+    post('download.begin', {
+      id: id,
+      name: String(name || '').slice(0, 512),
+      mime: String(blob.type || '').slice(0, 128),
+      size: blob.size,
+    });
+    var offset = 0;
+    var seq = 0;
+    function next() {
+      if (offset >= blob.size) {
+        post('download.end', { id: id });
+        return;
+      }
+      var reader = new FileReader();
+      reader.onerror = function () { fail('read'); };
+      reader.onload = function () {
+        var text = String(reader.result);
+        post('download.chunk', { id: id, seq: seq, data: text.slice(text.indexOf(',') + 1) });
+        seq += 1;
+        offset += CHUNK;
+        next();
+      };
+      reader.readAsDataURL(blob.slice(offset, offset + CHUNK));
+    }
+    next();
+  }
+  function fromDataUrl(url) {
+    var comma = url.indexOf(',');
+    if (comma < 0) return null;
+    var head = url.slice(5, comma);
+    var body = decodeURIComponent(url.slice(comma + 1));
+    if (!/;base64$/i.test(head)) return new Blob([body], { type: head });
+    var binary = atob(body);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: head.replace(/;base64$/i, '') });
+  }
+  function nameFrom(header) {
+    if (!header) return '';
+    var extended = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/.exec(header);
+    if (extended) {
+      try { return decodeURIComponent(extended[1].trim()); } catch (e) { /* 아래 값을 쓴다 */ }
+    }
+    var plain = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/.exec(header);
+    return plain ? (plain[1] || plain[2] || '').trim() : '';
+  }
+  // 앱이 처리한 주소면 true를 돌려준다. 다른 출처의 파일은 앱이 받지 않는다.
+  function save(href, name) {
+    try {
+      if (href.indexOf('blob:') === 0) {
+        var kept = blobs.get(href.split('#')[0]);
+        if (!kept) { fail('missing'); return true; }
+        send(kept, name || kept.name);
+        return true;
+      }
+      if (href.indexOf('data:') === 0) {
+        var made = fromDataUrl(href);
+        if (made) send(made, name); else fail('read');
+        return true;
+      }
+      var url = new URL(href, window.location.href);
+      if (url.origin !== config.origin) return false;
+      fetch(url.href, { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (response) {
+          if (!response.ok) throw new Error('status');
+          var fileName = name || nameFrom(response.headers.get('content-disposition')) ||
+            decodeURIComponent(url.pathname.split('/').pop() || '');
+          return response.blob().then(function (blob) { send(blob, fileName); });
+        })
+        .catch(function () { fail('network'); });
+      return true;
+    } catch (e) {
+      fail('read');
+      return true;
+    }
+  }
+
+  function handleAnchor(anchor) {
+    var href = anchor.href;
+    if (!href) return false;
+    if (anchor.hasAttribute('download')) return save(href, anchor.getAttribute('download'));
+    var frame = (anchor.getAttribute('target') || '').toLowerCase();
+    if (!frame || frame === '_self' || frame === '_top' || frame === '_parent') return false;
+    if (href.indexOf('blob:') === 0) return save(href, '');
+    if (!/^https?:/i.test(href)) return false;
+    return post('window.open', { url: href });
+  }
+  window.addEventListener('click', function (event) {
+    if (event.button !== 0) return;
+    var path = event.composedPath ? event.composedPath() : [event.target];
+    for (var i = 0; i < path.length; i += 1) {
+      var node = path[i];
+      if (node instanceof HTMLAnchorElement) {
+        if (handleAnchor(node)) event.preventDefault();
+        return;
+      }
+    }
+  }, true);
+  // 화면에 붙이지 않은 링크를 코드로 누르는 경우(PDF 내려받기)는 위 이벤트가 오지 않는다.
+  var clickAnchor = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {
+    if (!this.isConnected && handleAnchor(this)) return;
+    clickAnchor.call(this);
+  };
+
+  var openWindow = window.open.bind(window);
+  window.open = function (url, target, features) {
+    var text = url === undefined || url === null ? '' : String(url);
+    if (!text || /^about:/i.test(text)) return openWindow(url, target, features);
+    var absolute;
+    try { absolute = new URL(text, window.location.href).href; } catch (e) { return null; }
+    if (absolute.indexOf('blob:') === 0) { save(absolute, ''); return null; }
+    if (!/^https?:/i.test(absolute)) return openWindow(url, target, features);
+    post('window.open', { url: absolute });
+    return null;
+  };
+  window.print = function () { post('print'); };
+
+  var lastDialog = null;
+  function closeDialog() {
+    var found = document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"]');
+    var open = [];
+    for (var i = 0; i < found.length; i += 1) {
+      if (found[i].getClientRects().length > 0) open.push(found[i]);
+    }
+    if (open.length === 0) { lastDialog = null; return false; }
+    var top = open[open.length - 1];
+    var active = document.activeElement;
+    var event = new KeyboardEvent('keydown', {
+      key: 'Escape', code: 'Escape', bubbles: true, cancelable: true,
+    });
+    (active && top.contains(active) ? active : top).dispatchEvent(event);
+    if (event.defaultPrevented) return true;
+    if (lastDialog === top) { lastDialog = null; return false; }
+    lastDialog = top;
+    return true;
+  }
+
+  // 웹이 다른 탭에 알리는 로그인·로그아웃 신호를 같이 듣는다. 계정 정보는 들어 있지 않다.
+  if (typeof BroadcastChannel !== 'undefined') {
+    new BroadcastChannel('sairo-session').onmessage = function (event) {
+      var type = event.data && event.data.type;
+      if (type === 'signed-in' || type === 'signed-out') post('session', { type: type });
+    };
+  }
+
+  Object.defineProperty(window, '__sairoShell', {
+    value: Object.freeze({
+      save: save,
+      closeDialog: closeDialog,
+      openSettings: function () { return post('settings.open'); },
+    }),
+  });
+
+  var hasPrincipal = false;
+  try {
+    hasPrincipal = window.localStorage.getItem('sairo:session-principal:member') !== null;
+  } catch (e) { /* 저장소가 막혀 있으면 기억한 계정도 없다 */ }
+  post('ready', { hasPrincipal: hasPrincipal });
+}''';

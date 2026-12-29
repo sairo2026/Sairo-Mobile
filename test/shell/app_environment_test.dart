@@ -1,0 +1,131 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sairo_mobile/shell/app_environment.dart';
+
+void main() {
+  ConfigProblemKind? problem(AppConfig config) =>
+      config is ConfigProblem ? config.kind : null;
+
+  test('정식 릴리스 빌드는 코드에 고정한 운영 주소만 쓴다', () {
+    final config = AppConfig.resolve(flavor: 'production', release: true);
+    expect(config, isA<ShellConfig>());
+    config as ShellConfig;
+    expect(config.channel, AppChannel.production);
+    expect(config.webOrigin.origin, productionWebOrigin);
+    expect(config.versionPolicyBase, productionWebOrigin);
+    expect(
+      problem(
+        AppConfig.resolve(
+          flavor: 'production',
+          release: true,
+          webOrigin: 'https://trial.sairo.agency',
+        ),
+      ),
+      ConfigProblemKind.productionOverridden,
+    );
+  });
+
+  test('시험 빌드는 운영 웹과 서버를 가리키면 시작하지 않는다', () {
+    for (final (flavor, release) in [
+      ('internal', true),
+      ('internal', false),
+      ('production', false),
+      (null, true),
+      ('unknown', true),
+    ]) {
+      for (final host in productionHosts) {
+        for (final origin in ['https://$host', 'https://${host.toUpperCase()}']) {
+          expect(
+            problem(
+              AppConfig.resolve(
+                flavor: flavor,
+                release: release,
+                webOrigin: origin,
+              ),
+            ),
+            ConfigProblemKind.testUsesProduction,
+            reason: '$flavor $release $origin',
+          );
+        }
+      }
+      expect(
+        problem(AppConfig.resolve(flavor: flavor, release: release)),
+        ConfigProblemKind.webOriginMissing,
+      );
+      expect(
+        problem(
+          AppConfig.resolve(
+            flavor: flavor,
+            release: release,
+            webOrigin: 'https://trial.sairo.agency',
+            apiBaseUrl: 'https://api.sairo.agency',
+          ),
+        ),
+        ConfigProblemKind.testUsesProduction,
+      );
+    }
+  });
+
+  test('시험 주소는 경로나 계정이 없는 https 출처여야 한다', () {
+    for (final bad in [
+      'http://trial.sairo.agency',
+      'https://user@trial.sairo.agency',
+      'https://trial.sairo.agency/login',
+      'https://trial.sairo.agency?x=1',
+      'https://trial.sairo.agency#x',
+      'file:///sdcard/index.html',
+      'trial.sairo.agency',
+    ]) {
+      expect(
+        problem(
+          AppConfig.resolve(flavor: 'internal', release: true, webOrigin: bad),
+        ),
+        ConfigProblemKind.webOriginInvalid,
+        reason: bad,
+      );
+    }
+    final ok = AppConfig.resolve(
+      flavor: 'internal',
+      release: true,
+      webOrigin: 'https://trial.sairo.agency/',
+    );
+    expect((ok as ShellConfig).webOrigin.toString(), 'https://trial.sairo.agency');
+  });
+
+  test('같은 기기의 평문 시험 서버는 디버그 빌드에서만 허용한다', () {
+    const local = 'http://localhost:8080';
+    expect(
+      AppConfig.resolve(flavor: 'internal', release: false, webOrigin: local),
+      isA<ShellConfig>(),
+    );
+    expect(
+      problem(
+        AppConfig.resolve(flavor: 'internal', release: true, webOrigin: local),
+      ),
+      ConfigProblemKind.webOriginInvalid,
+    );
+  });
+
+  test('기존 네이티브 화면은 빌드 인자로만 열고 운영 서버는 따로 허용해야 한다', () {
+    AppConfig native({bool allow = false, String api = 'https://api.sairo.agency'}) =>
+        AppConfig.resolve(
+          flavor: 'production',
+          release: false,
+          entry: 'native',
+          apiBaseUrl: api,
+          allowProductionApiInTest: allow,
+        );
+    expect(problem(native()), ConfigProblemKind.testUsesProduction);
+    expect(native(allow: true), isA<NativeConfig>());
+    expect(problem(native(api: '')), ConfigProblemKind.apiMissing);
+    expect(
+      problem(native(api: 'http://api.example.com')),
+      ConfigProblemKind.apiInvalid,
+    );
+    expect(
+      problem(
+        AppConfig.resolve(flavor: 'internal', release: true, entry: 'other'),
+      ),
+      ConfigProblemKind.entryInvalid,
+    );
+  });
+}

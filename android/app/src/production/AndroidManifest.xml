@@ -1,0 +1,25 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name=".MainActivity">
+            <!-- 운영 웹 주소를 앱으로 연다. 웹에 assetlinks.json이 올라가야 기기가 자동 연결을 승인한다.
+                 고객이 받는 방문 링크(/visit)와 서버 경로(/api)는 넣지 않는다. docs/webview-inventory.md 참고. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https"/>
+                <data android:host="app.sairo.agency"/>
+                <data android:path="/home"/>
+                <data android:path="/login"/>
+                <data android:path="/signup/verify-email"/>
+                <data android:path="/password/reset"/>
+                <data android:pathPrefix="/customers"/>
+                <data android:pathPrefix="/properties"/>
+                <data android:pathPrefix="/coordinations"/>
+                <data android:pathPrefix="/contracts"/>
+                <data android:pathPrefix="/tasks"/>
+                <data android:pathPrefix="/notifications"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

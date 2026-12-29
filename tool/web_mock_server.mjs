@@ -104,6 +104,9 @@ const number = (url, name) => {
 
 /** 웹 화면이 알려 준 누를 자리(CSS 픽셀). */
 let point = null;
+/** 마지막으로 누른 뒤 웹 화면이 실제로 받은 터치. */
+let touch = "";
+let reported = "";
 
 function control(url) {
   switch (url.pathname) {
@@ -123,12 +126,20 @@ function control(url) {
       const target = point;
       point = null;
       if (!target) return null;
-      if (!target.hit) throw new Error("다른 요소가 가리고 있습니다");
       const ratio = Number(number(url, "ratio"));
-      adb("shell", "input", "tap", String(Math.round(target.x * ratio)),
-        String(Math.round(target.y * ratio) + Number(number(url, "top"))));
-      return "ok";
+      const x = Math.round(target.x * ratio);
+      const y = Math.round(target.y * ratio) + Number(number(url, "top"));
+      const detail = JSON.stringify({ tap: [x, y], ratio, ...target });
+      console.log(`TAP ${detail}`);
+      if (!target.hit) throw new Error(`다른 요소가 가리고 있습니다 ${detail}`);
+      touch = "";
+      adb("shell", "input", "tap", String(x), String(y));
+      return detail;
     }
+    case "/device/reported":
+      return reported;
+    case "/device/touched":
+      return touch;
     case "/device/back":
       adb("shell", "input", "keyevent", "4");
       return "ok";
@@ -160,10 +171,15 @@ createServer(async (request, response) => {
   const url = new URL(request.url, WEB_ORIGIN);
   try {
     if (url.pathname === "/api/__report") {
-      console.log(`REPORT ${(await readBody(request)).toString().slice(0, 4000)}`);
+      reported = (await readBody(request)).toString().slice(0, 4000);
+      console.log(`REPORT ${reported}`);
       response.writeHead(204).end();
     } else if (url.pathname === "/api/__point") {
       point = JSON.parse((await readBody(request)).toString());
+      response.writeHead(204).end();
+    } else if (url.pathname === "/api/__touch") {
+      touch = (await readBody(request)).toString().slice(0, 500);
+      console.log(`TOUCH ${touch}`);
       response.writeHead(204).end();
     } else if (url.pathname.startsWith("/device/") && DEVICE) {
       // 화면이 자리를 알려 주는 요청과 순서가 바뀔 수 있어 잠시 기다린다.

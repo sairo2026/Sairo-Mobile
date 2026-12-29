@@ -16,7 +16,10 @@ const _webOrigin = String.fromEnvironment('WEB_ORIGIN');
 final _device = Uri.parse('http://localhost:8080');
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  // 통합 시험은 기본으로 기기의 실제 터치를 버린다. 사용자처럼 누르려면 화면까지 전달해야 한다.
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized()
+          .shouldPropagateDevicePointerEvents =
+      true;
 
   late WidgetTester tester;
   ShellController controller() => tester
@@ -54,6 +57,9 @@ void main() {
     '{label:${jsonEncode(label)},value:$expression})})',
   );
 
+  // 실패 기록용: 마지막으로 누른 자리와 그 자리의 요소, 화면 크기와 배율
+  var lastPress = '없음';
+
   Future<void> until(
     String what,
     FutureOr<bool> Function() check, {
@@ -68,16 +74,27 @@ void main() {
         // 화면이 바뀌는 중에는 스크립트를 실행할 수 없다. 다시 확인한다.
       }
     }
+    var page = '받지 못함';
     try {
       await report(
         'timeout: $what',
-        '{href:location.href,text:document.body.innerText.slice(0,1500)}',
+        '{href:location.href,page:[innerWidth,innerHeight,devicePixelRatio],'
+            'focus:document.activeElement&&document.activeElement.tagName,'
+            'text:document.body.innerText.slice(0,600)}',
       );
       await shot('failure');
+      page = await device('reported');
     } on Object {
       // 원래 실패를 알리는 것이 먼저다.
     }
-    fail('시간 안에 확인하지 못했습니다: $what (failure=${controller().failure})');
+    final view = tester.view;
+    fail(
+      '시간 안에 확인하지 못했습니다: $what (failure=${controller().failure})\n'
+      '웹 화면: $page\n'
+      '화면: ${view.physicalSize}, 배율 ${view.devicePixelRatio}, '
+      '여백 ${view.padding}, 키보드 ${view.viewInsets}\n'
+      '마지막 터치: $lastPress',
+    );
   }
 
   /// 해당 주소에서 자료까지 다 불러왔는지.
@@ -108,14 +125,29 @@ void main() {
       '(function(){var e=$element,r=e.getBoundingClientRect(),'
       'x=(r.left+r.right)/2,y=(r.top+r.bottom)/2,'
       'h=document.elementFromPoint(x,y);'
-      'fetch("/api/__point",{method:"POST",body:JSON.stringify('
-      '{x:x,y:y,hit:!!h&&(e.contains(h)||h.contains(e))})})})()',
+      'function name(n){return n?n.tagName+" "+(n.getAttribute("href")||"")'
+      '+" "+(n.textContent||"").trim().slice(0,30):"none"}'
+      'function send(path,value){fetch(path,{method:"POST",keepalive:true,'
+      'body:JSON.stringify(value)})}'
+      'addEventListener("pointerdown",function(t){send("/api/__touch",'
+      '{x:Math.round(t.clientX),y:Math.round(t.clientY),on:name(t.target),'
+      'trusted:t.isTrusted})},{capture:true,once:true});'
+      'send("/api/__point",{x:x,y:y,'
+      'hit:!!h&&(e.contains(h)||h.contains(e)),want:name(e),found:name(h),'
+      'href:location.href,page:[innerWidth,innerHeight,devicePixelRatio]})})()',
     );
     final view = tester.view;
-    await device('tap-point', {
+    lastPress = await device('tap-point', {
       'top': '${view.padding.top.round()}',
       'ratio': '${view.devicePixelRatio}',
     });
+    // 화면이 넘어가지 않을 때 터치가 닿지 않은 것인지 웹이 반응하지 않은 것인지 가른다.
+    var touch = '';
+    await until('터치가 웹 화면에 전달됨', () async {
+      touch = await device('touched');
+      return touch.isNotEmpty;
+    }, seconds: 10);
+    lastPress = '$lastPress, 웹이 받은 터치 $touch';
   }
 
   /// Android는 기기의 뒤로 가기 단추를, iOS는 가장자리 밀기가 부르는 처리를 쓴다.

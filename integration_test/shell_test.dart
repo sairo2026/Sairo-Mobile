@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -293,6 +294,10 @@ void main() {
       limit: const Duration(seconds: 60),
     );
     expect(files[2].bytes.length, TestSite.bigSize);
+    final data = files[2].bytes;
+    for (var i = 0; i < data.length; i++) {
+      if (data[i] != i % 251) fail('다운로드 내용 불일치 위치 $i');
+    }
     await close(tester);
   });
 
@@ -412,7 +417,7 @@ class TestSite {
     _listen();
   }
 
-  static const bigSize = 3 * 1024 * 1024 + 7;
+  static const bigSize = 5 * 1024 * 1024 + 7;
   static final fileBytes = List.generate(5000, (index) => index % 251);
 
   final int port;
@@ -473,7 +478,11 @@ class TestSite {
         response.headers
           ..contentType = ContentType('application', 'pdf')
           ..set('content-disposition', 'attachment; filename="big.pdf"');
-        response.add(List.filled(bigSize, 65));
+        final payload = Uint8List(bigSize);
+        for (var i = 0; i < payload.length; i++) {
+          payload[i] = i % 251;
+        }
+        response.add(payload);
       case '/card-frame':
         response.headers.contentType = ContentType.html;
         response.write(

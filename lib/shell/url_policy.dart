@@ -122,10 +122,9 @@ class UrlPolicy {
     if (scheme == 'https' || scheme == 'http') {
       if (uri.host.isEmpty || uri.userInfo.isNotEmpty) return NavVerdict.block;
       if (isWebOrigin(uri)) return NavVerdict.inApp;
-      // 하위 프레임의 https 출처는 웹의 콘텐츠 보안 정책이 정한다. 평문은 앱에서도 막는다.
-      if (!isMainFrame) {
-        return scheme == 'https' ? NavVerdict.inApp : NavVerdict.block;
-      }
+      // 내부 디버그의 동일 원점을 제외한 평문 링크는 시스템 브라우저로도 넘기지 않는다.
+      if (scheme == 'http') return NavVerdict.block;
+      if (!isMainFrame) return NavVerdict.inApp;
       if (_isInAppPartner(uri)) return NavVerdict.inApp;
       if (paymentOpen && _canContinuePayment(uri)) return NavVerdict.inApp;
       return NavVerdict.external;
@@ -156,13 +155,42 @@ class UrlPolicy {
     return NavVerdict.block;
   }
 
-  /// 앱 링크로 받은 주소. 승인된 웹 출처의 화면만 열고 서버 API 경로는 열지 않는다.
+  // 스토어 앱 링크에 등록한 회원용 화면만 허용한다.
+  static final _memberPath = RegExp(
+    r'^/(customers|properties|coordinations|contracts|tasks|notifications)'
+    r'(?:/[a-zA-Z0-9_-]+)*/?$',
+  );
+  static const _entryPaths = {
+    '/home',
+    '/login',
+    '/signup/verify-email',
+    '/password/reset',
+  };
+
+  /// 앱 링크로 받은 주소. 방문자용 링크와 서버 API는 열지 않는다.
   Uri? resolveLink(String raw) {
-    if (raw.length > _maxLength) return null;
+    if (raw.length > _maxLength || raw.contains('\\')) return null;
     final uri = Uri.tryParse(raw);
-    if (uri == null || !isWebOrigin(uri) || _isApiPath(uri.path)) return null;
-    return uri;
+    if (uri == null || !isWebOrigin(uri)) return null;
+    return _entryPaths.contains(uri.path) || _memberPath.hasMatch(uri.path)
+        ? uri
+        : null;
   }
+
+  // 웹의 notificationLink와 동기화한다. 알림은 가입·비밀번호 재설정 링크를 전달하지 않는다.
+  static final _pushPath = RegExp(
+    r'^/(customers|properties|coordinations|contracts|support)(/[1-9][0-9]*)?$',
+  );
+  static const _pushMenus = {
+    '/home',
+    '/tasks',
+    '/notifications',
+    '/office/review',
+    '/members/requests',
+    '/members/owner-transfer',
+    '/billing',
+    '/billing/return-guide',
+  };
 
   /// 푸시 알림이 전달한 화면 경로. 출처를 바꿀 수 없도록 경로만 받는다.
   Uri? resolvePushPath(String raw) {
@@ -176,9 +204,14 @@ class UrlPolicy {
     } on FormatException {
       return null;
     }
-    return isWebOrigin(uri) && !_isApiPath(uri.path) ? uri : null;
+    if (!isWebOrigin(uri) || uri.hasFragment) return null;
+    if (uri.hasQuery &&
+        !((uri.path == '/tasks' && uri.query == 'tab=mine') ||
+            (uri.path == '/notifications' && uri.query == 'tab=visit-request'))) {
+      return null;
+    }
+    return _pushMenus.contains(uri.path) || _pushPath.hasMatch(uri.path)
+        ? uri
+        : null;
   }
-
-  static bool _isApiPath(String path) =>
-      path == '/api' || path.startsWith('/api/');
 }

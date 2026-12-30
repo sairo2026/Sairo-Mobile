@@ -21,7 +21,6 @@ void main() {
 
   test('비슷해 보이는 출처와 다른 포트는 앱 안에서 열지 않는다', () {
     for (final url in [
-      'http://app.sairo.agency/',
       'https://app.sairo.agency:8443/',
       'https://app.sairo.agency.evil.example/',
       'https://evil.example/https://app.sairo.agency/',
@@ -29,11 +28,13 @@ void main() {
       'https://api.sairo.agency/',
       'https://sairo.agency/',
       'https://www.example.com/',
-      'http://example.com/',
     ]) {
       expect(main(url), NavAction.external, reason: url);
     }
     for (final url in [
+      'http://app.sairo.agency/',
+      'http://example.com/',
+      'http://kauth.kakao.com/',
       'https://app.sairo.agency@evil.example/',
       'https://user:pw@app.sairo.agency/',
       'https:///home',
@@ -54,7 +55,6 @@ void main() {
       expect(main(url), NavAction.inApp, reason: url);
     }
     for (final url in [
-      'http://kauth.kakao.com/',
       'https://kauth.kakao.com:444/',
       'https://kauth.kakao.com.evil.example/',
       'https://eviltosspayments.com/',
@@ -71,7 +71,6 @@ void main() {
         policy.decide(url, isMainFrame: main, paymentOpen: true).action;
     expect(paying('https://ansimclick.card.co.kr/x'), NavAction.inApp);
     for (final url in [
-      'http://ansimclick.card.co.kr/',
       'https://ansimclick.card.co.kr:8443/',
       'https://192.168.0.1/',
       'https://[::1]/',
@@ -84,6 +83,7 @@ void main() {
       expect(paying(url), NavAction.external, reason: url);
     }
     for (final url in [
+      'http://ansimclick.card.co.kr/',
       'https://user:pw@card.co.kr/',
       'file:///etc/hosts',
       'content://x/1',
@@ -190,6 +190,15 @@ void main() {
   });
 
   test('앱 링크와 푸시 경로는 승인된 화면으로만 이동한다', () {
+    for (final path in [
+      '/signup/verify-email',
+      '/password/reset',
+      '/contracts/42/documents',
+      '/properties/77',
+      '/coordinations/3/requests',
+    ]) {
+      expect(policy.resolveLink('https://app.sairo.agency$path')?.path, path);
+    }
     expect(
       policy.resolveLink('https://app.sairo.agency/customers/1').toString(),
       'https://app.sairo.agency/customers/1',
@@ -198,6 +207,11 @@ void main() {
       'https://evil.example/home',
       'http://app.sairo.agency/home',
       'https://app.sairo.agency/api/auth/logout',
+      'https://app.sairo.agency/visit/42',
+      'https://app.sairo.agency/approver/42',
+      'https://app.sairo.agency/customers-other/1',
+      'https://app.sairo.agency/contracts/42%2Fdocuments',
+      'https://app.sairo.agency/ops',
       'javascript:alert(1)',
       'tel:010',
     ]) {
@@ -208,10 +222,24 @@ void main() {
       'https://app.sairo.agency/tasks?tab=mine',
     );
     for (final path in [
+      '/notifications?tab=visit-request',
+      '/members/owner-transfer',
+      '/office/review',
+      '/support/42',
+      '/billing/return-guide',
+    ]) {
+      expect(policy.resolvePushPath(path), policy.webOrigin.resolve(path));
+    }
+    for (final path in [
       '//evil.example/x',
       'https://evil.example',
       r'/\evil.example',
       '/api/me',
+      '/password/reset',
+      '/properties/42/edit',
+      '/members/owner-transfer#test',
+      '/tasks?tab=mine&extra=value',
+      '/billing/card',
       '/a/../api/me',
       'tasks',
       '',

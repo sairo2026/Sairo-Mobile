@@ -16,9 +16,6 @@ void main() {
     entry: const String.fromEnvironment('APP_ENTRY'),
     webOrigin: const String.fromEnvironment('WEB_ORIGIN'),
     apiBaseUrl: apiBaseUrl,
-    allowProductionApiInTest: const bool.fromEnvironment(
-      'ALLOW_PRODUCTION_API_IN_TEST',
-    ),
   );
   runApp(buildApp(config));
 }

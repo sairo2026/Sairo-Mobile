@@ -43,7 +43,7 @@
 | 앱 링크 | `app.sairo.agency` | 없음 |
 | 서명 | 업로드 키 필요(없으면 빌드 중단) | Android는 디버그 서명 |
 
-- `API_BASE_URL`은 웹 화면에서는 앱 버전 정책 조회에만 씁니다. 넣지 않으면 웹 주소의 `/api`를 씁니다. 시험 빌드에 운영 API를 넣으려면 `ALLOW_PRODUCTION_API_IN_TEST=true`를 따로 적어야 합니다. 이 값은 기존 네이티브 시험 APK를 만드는 CI에서만 씁니다.
+- `API_BASE_URL`은 웹 화면에서는 앱 버전 정책 조회에만 씁니다. 넣지 않으면 웹 주소의 `/api`를 씁니다. 정식 앱의 별도 API는 `https://api.sairo.agency`만 허용합니다. 시험 빌드의 웹과 API에는 `https://trial.sairo.agency`만 허용하며 운영 서버 설정을 거절합니다. 시험 도메인의 실제 격리 여부는 연결 전에 별도 확인합니다.
 - 같은 기기의 평문 주소(`http://localhost`, `http://127.0.0.1`)는 `internal`의 디버그 빌드에서만 열립니다. 정식 flavor와 모든 릴리스 빌드는 거부합니다.
 - 정식 flavor라도 디버그·프로파일 빌드는 시험 빌드로 취급해 운영 주소를 거부합니다.
 - 서명 없는 확인용 빌드는 `ORG_GRADLE_PROJECT_sairoUnsignedRelease=true`를 넣었을 때만 만들어집니다. 설치하거나 스토어에 올릴 수 없습니다.
@@ -60,7 +60,8 @@ flutter build apk --release --flavor internal --dart-define=WEB_ORIGIN=https://<
 |---|---|
 | 승인된 웹 출처(스킴·호스트·포트가 모두 같음) | 앱 안에서 엶 |
 | `kauth.kakao.com`, `accounts.kakao.com`, `*.tosspayments.com`(안내·관리 사이트 제외) | 앱 안에서 열되 앱 기능은 연결하지 않음 |
-| 그 밖의 http(s) | 기본 브라우저 |
+| 그 밖의 HTTPS | 기본 브라우저 |
+| 동일 원점의 로컬 시험 이외 HTTP | 차단 |
 | 전화·문자·메일·스토어 | 해당 앱 |
 | 카카오·토스·카드사·은행 앱 | `lib/shell/app_schemes.dart` 목록에 있을 때만. 없으면 대체 주소, 그다음 스토어 안내 |
 | `file:`, `content:`, `javascript:`, 목록에 없는 스킴 | 열지 않음 |
@@ -193,7 +194,7 @@ flutter build apk --release --flavor internal --dart-define=WEB_ORIGIN=https://<
 ## 알려진 제한
 
 - 푸시 알림은 오지 않습니다.
-- 카드사 화면이 평문 `http`나 443이 아닌 포트로 이동하면 기본 브라우저로 열려 카드 등록이 끊깁니다. 실제 카드로 확인해야 합니다.
+- 카드사 화면이 평문 `http`로 이동하면 차단합니다. 443 외 포트의 HTTPS 화면은 기본 브라우저로 열려 카드 등록이 끊길 수 있습니다. 실기기 확인은 카드 소유자가 진행합니다.
 - 결제 흐름이 열려 있는 동안에는 결제창에서 이어진 화면이 어떤 https 사이트로도 이동할 수 있습니다. 위에 보이는 호스트로 확인할 수 있습니다.
 - 저장소 임시 주소로 제공되는 계약 서류와 내보내기 파일은 기본 브라우저에서 열립니다.
 - iOS의 WKWebView에서는 웹의 서비스 워커 오프라인 화면이 동작하지 않습니다. 앱의 연결 실패 화면이 대신합니다.

@@ -68,6 +68,10 @@ void main() {
   test('시험 주소는 경로나 계정이 없는 https 출처여야 한다', () {
     for (final bad in [
       'http://trial.sairo.agency',
+      'https://app.sairo.agency.',
+      'https://trial.sairo.agency:8443',
+      'https://unknown.sairo.agency',
+      'https://example.com',
       'https://user@trial.sairo.agency',
       'https://trial.sairo.agency/login',
       'https://trial.sairo.agency?x=1',
@@ -152,17 +156,28 @@ void main() {
     );
   });
 
-  test('기존 네이티브 화면은 빌드 인자로만 열고 운영 서버는 따로 허용해야 한다', () {
-    AppConfig native({bool allow = false, String api = 'https://api.sairo.agency'}) =>
+  test('기존 네이티브 시험 앱에서 운영 서버 설정을 거부한다', () {
+    AppConfig native({String api = productionApiOrigin}) =>
         AppConfig.resolve(
           flavor: 'production',
           release: false,
           entry: 'native',
           apiBaseUrl: api,
-          allowProductionApiInTest: allow,
         );
     expect(problem(native()), ConfigProblemKind.testUsesProduction);
-    expect(native(allow: true), isA<NativeConfig>());
+    expect(native(api: trialOrigin), isA<NativeConfig>());
+    for (final bad in [
+      'https://api.sairo.agency.',
+      'https://trial.sairo.agency:8443',
+      'https://trial.sairo.agency/api',
+      'https://user@trial.sairo.agency',
+      'https://trial.sairo.agency?test=1',
+      'https://trial.sairo.agency#fragment',
+      'http://localhost:8080',
+      'https://other.example',
+    ]) {
+      expect(problem(native(api: bad)), ConfigProblemKind.apiInvalid, reason: bad);
+    }
     expect(problem(native(api: '')), ConfigProblemKind.apiMissing);
     expect(
       problem(native(api: 'http://api.example.com')),
@@ -174,5 +189,25 @@ void main() {
       ),
       ConfigProblemKind.entryInvalid,
     );
+  });
+
+  test('웹 앱의 버전 조회 API도 빌드와 같은 환경에 둔다', () {
+    AppConfig store(String api) => AppConfig.resolve(
+      flavor: 'production',
+      release: true,
+      apiBaseUrl: api,
+    );
+    expect(problem(store(trialOrigin)), ConfigProblemKind.productionOverridden);
+    expect(
+      (store(productionApiOrigin) as ShellConfig).versionPolicyBase,
+      productionApiOrigin,
+    );
+    final local = AppConfig.resolve(
+      flavor: 'internal',
+      release: false,
+      webOrigin: 'http://localhost:3000',
+      apiBaseUrl: 'http://127.0.0.1:8080',
+    );
+    expect((local as ShellConfig).versionPolicyBase, 'http://127.0.0.1:8080');
   });
 }

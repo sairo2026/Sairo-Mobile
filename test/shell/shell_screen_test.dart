@@ -160,6 +160,7 @@ void main() {
       await tester.pump();
       expect(find.text('pay.card.example.com'), findsOneWidget);
       expect(await go('http://pay.card.example.com/'), isFalse);
+      expect(bench.opener.opened, isEmpty);
       expect(await go('javascript:alert(1)'), isFalse);
       expect(await go('unknownapp://x'), isFalse);
       bench.engine.arrive('/billing/card/result?code=x');

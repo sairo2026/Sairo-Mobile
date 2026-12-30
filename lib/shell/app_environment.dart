@@ -1,7 +1,7 @@
-import '../core/api_client.dart' show isAllowedBaseUrl;
-
 /// 운영 웹 주소. 정식 빌드는 이 값만 쓰며 빌드 인자로 바꿀 수 없다.
 const productionWebOrigin = 'https://app.sairo.agency';
+const productionApiOrigin = 'https://api.sairo.agency';
+const trialOrigin = 'https://trial.sairo.agency';
 
 /// 시험 빌드가 실수로 가리키면 안 되는 운영 호스트.
 const productionHosts = {
@@ -44,23 +44,27 @@ sealed class AppConfig {
     String entry = '',
     String webOrigin = '',
     String apiBaseUrl = '',
-    bool allowProductionApiInTest = false,
   }) {
     final channel = flavor == 'production' && release
         ? AppChannel.production
         : AppChannel.test;
     final isTest = channel == AppChannel.test;
+    final allowLocal = flavor == 'internal' && !release;
 
     Uri? api;
     if (apiBaseUrl.isNotEmpty) {
-      if (!isAllowedBaseUrl(apiBaseUrl, release: release)) {
+      api = parseOrigin(apiBaseUrl, allowLoopbackHttp: allowLocal);
+      if (api == null) {
         return const ConfigProblem(ConfigProblemKind.apiInvalid);
       }
-      api = Uri.parse(apiBaseUrl);
-      if (isTest &&
-          productionHosts.contains(api.host) &&
-          !allowProductionApiInTest) {
+      if (isTest && productionHosts.contains(api.host)) {
         return const ConfigProblem(ConfigProblemKind.testUsesProduction);
+      }
+      if (isTest && api.isScheme('https') && api.origin != trialOrigin) {
+        return const ConfigProblem(ConfigProblemKind.apiInvalid);
+      }
+      if (!isTest && api.origin != productionApiOrigin) {
+        return const ConfigProblem(ConfigProblemKind.productionOverridden);
       }
     }
 
@@ -69,7 +73,7 @@ sealed class AppConfig {
         if (api == null) {
           return const ConfigProblem(ConfigProblemKind.apiMissing);
         }
-        return NativeConfig(channel: channel, apiBaseUrl: apiBaseUrl);
+        return NativeConfig(channel: channel, apiBaseUrl: api.origin);
       case '' || 'shell':
         break;
       default:
@@ -92,15 +96,15 @@ sealed class AppConfig {
       return const ConfigProblem(ConfigProblemKind.webOriginMissing);
     }
     // 같은 기기의 평문 시험 서버는 시험(internal) flavor의 디버그 빌드에서만 연다.
-    final origin = parseOrigin(
-      webOrigin,
-      allowLoopbackHttp: flavor == 'internal' && !release,
-    );
+    final origin = parseOrigin(webOrigin, allowLoopbackHttp: allowLocal);
     if (origin == null) {
       return const ConfigProblem(ConfigProblemKind.webOriginInvalid);
     }
     if (productionHosts.contains(origin.host)) {
       return const ConfigProblem(ConfigProblemKind.testUsesProduction);
+    }
+    if (origin.isScheme('https') && origin.origin != trialOrigin) {
+      return const ConfigProblem(ConfigProblemKind.webOriginInvalid);
     }
     return ShellConfig(channel: channel, webOrigin: origin, apiBaseUrl: api);
   }

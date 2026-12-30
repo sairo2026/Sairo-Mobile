@@ -5,7 +5,7 @@ mock="$(cd "$(dirname "$0")" && pwd)/web_mock_server.mjs"
 cd "$1"
 cp "$mock" .app-mock.mjs
 nohup node .app-mock.mjs > app-mock.log 2>&1 &
-nohup npm run start -- --port 3000 > app-web.log 2>&1 &
+nohup npm run start -- --hostname 127.0.0.1 --port 3000 > app-web.log 2>&1 &
 for _ in $(seq 60); do
   if grep -q 'mock api ready' app-mock.log && curl -sf -o /dev/null http://localhost:3000/login; then
     echo 'web app and mock api are ready'

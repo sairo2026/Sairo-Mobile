@@ -17,7 +17,7 @@ env:
   # 시험본이 여는 웹 주소. 운영 주소를 넣으면 앱이 시작을 거부한다.
   TEST_WEB_ORIGIN: ${{ vars.SAIRO_TEST_WEB_ORIGIN || 'https://trial.sairo.agency' }}
   # 앱으로 열어 보는 실제 웹. 공개 저장소 sairo2026/Sairo-FE의 main 커밋을 고정한다.
-  WEB_COMMIT: 6eac78ab7fc4f94609e7ea7d60f1abc05ae7fda2
+  WEB_COMMIT: 974364931ac7a8b9d2d3ae1b6f27448ac78df5e8
 
 jobs:
   analyze-and-test:
@@ -48,7 +48,7 @@ jobs:
       - run: flutter test
       - name: Compile Android debug APK with the previous native screens
         env:
-          TEST_ORIGIN: ${{ vars.SAIRO_ANDROID_TEST_API_BASE_URL }}
+          TEST_ORIGIN: https://trial.sairo.agency
         run: |
           if [[ -n "$TEST_ORIGIN" ]]; then
             # Only an approved bare HTTPS origin is valid. Never include credentials or a path.
@@ -56,7 +56,6 @@ jobs:
           fi
           flutter build apk --debug --flavor production --no-pub \
             --dart-define=APP_ENTRY=native \
-            --dart-define=ALLOW_PRODUCTION_API_IN_TEST=true \
             --dart-define="API_BASE_URL=$TEST_ORIGIN"
       - name: Verify unsigned release is blocked
         working-directory: android
@@ -67,9 +66,9 @@ jobs:
           fi
           grep -q 'Release signing is unavailable' "$RUNNER_TEMP/signing-check.log"
       - name: Verify internal Android test package
-        if: github.event.repository.private && vars.SAIRO_ANDROID_TEST_API_BASE_URL != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
-          TEST_ORIGIN: ${{ vars.SAIRO_ANDROID_TEST_API_BASE_URL }}
+          TEST_ORIGIN: https://trial.sairo.agency
         run: |
           set -euo pipefail
           apk=build/app/outputs/flutter-apk/app-production-debug.apk
@@ -98,7 +97,7 @@ jobs:
           cd test-apk
           sha256sum Sairo-test.apk > SHA256SUMS
       - name: Keep test APK for one day in the private repository
-        if: github.event.repository.private && vars.SAIRO_ANDROID_TEST_API_BASE_URL != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Sairo-Android-test-${{ github.run_id }}-${{ github.run_attempt }}
@@ -154,6 +153,7 @@ jobs:
               root = et.parse(f'{folder}/{name}.xml').getroot()
               app = root.find('application')
               assert root.get('package') == package, root.get('package')
+              assert 'RendererProbe' not in app.get(a + 'name', '')
               assert app.get(a + 'debuggable') in (None, 'false')
               assert app.get(a + 'allowBackup') == 'false'
               assert app.get(a + 'usesCleartextTraffic') == 'false'
@@ -209,6 +209,7 @@ jobs:
         working-directory: sairo-web
         env:
           NEXT_TELEMETRY_DISABLED: '1'
+          API_PROXY_TARGET: http://127.0.0.1:8080
         run: |
           test "$(git rev-parse HEAD)" = "$WEB_COMMIT"
           npm ci --no-audit --no-fund
@@ -302,7 +303,7 @@ jobs:
           script: bash tool/run_android_integration.sh
       - name: Show what the web app test did
         if: always()
-        run: grep -aE '^(REPORT|TAP|TOUCH|ERROR|UNHANDLED|killed|5[0-9][0-9] )' sairo-web/app-mock.log | cut -c1-900 | tail -n 200 || true
+        run: grep -aE '^(REPORT|TAP|TOUCH|ERROR|UNHANDLED|5[0-9][0-9] )' sairo-web/app-mock.log | cut -c1-900 | tail -n 200 || true
       - name: Keep screenshots of synthetic data and server logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -392,7 +393,7 @@ jobs:
           exit $failed
       - name: Show what the web app test did
         if: always()
-        run: grep -aE '^(REPORT|TAP|TOUCH|ERROR|UNHANDLED|killed|5[0-9][0-9] )' sairo-web/app-mock.log | cut -c1-900 | tail -n 200 || true
+        run: grep -aE '^(REPORT|TAP|TOUCH|ERROR|UNHANDLED|5[0-9][0-9] )' sairo-web/app-mock.log | cut -c1-900 | tail -n 200 || true
       - name: Keep screenshots of synthetic data and server logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

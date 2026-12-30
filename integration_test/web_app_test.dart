@@ -121,19 +121,30 @@ void main() {
       '{block:"center",inline:"center",behavior:"instant"})',
     );
     await pause(600);
+    // 목록의 행은 행 전체를 덮는 링크 위에 전화 단추 등이 따로 놓인다. 가운데부터 가까운 순서로
+    // 대상이 맨 위에 있는 자리를 찾는다. 손가락이 조금 어긋나도 같은 대상이도록 둘레도 확인한다.
     await run(
       '(function(){var e=$element,r=e.getBoundingClientRect(),'
-      'x=(r.left+r.right)/2,y=(r.top+r.bottom)/2,'
-      'h=document.elementFromPoint(x,y);'
+      'l=Math.max(r.left,0),t=Math.max(r.top,0),'
+      'w=Math.min(r.right,innerWidth),b=Math.min(r.bottom,innerHeight),'
+      'x=(l+w)/2,y=(t+b)/2,h=document.elementFromPoint(x,y);'
+      'function top(px,py){return [[0,0],[-4,0],[4,0],[0,-4],[0,4]].every('
+      'function(d){var n=document.elementFromPoint(px+d[0],py+d[1]);'
+      'return !!n&&e.contains(n)&&!n.closest("a[href^=tel],a[href^=mailto]")})}'
+      'var spots=[[x,y]];'
+      'for(var i=l+4;i<=w-4;i+=8)for(var j=t+4;j<=b-4;j+=8)spots.push([i,j]);'
+      'spots.sort(function(p,q){return Math.hypot(p[0]-x,p[1]-y)'
+      '-Math.hypot(q[0]-x,q[1]-y)});'
+      'var spot=spots.find(function(p){return top(p[0],p[1])});'
       'function name(n){return n?n.tagName+" "+(n.getAttribute("href")||"")'
       '+" "+(n.textContent||"").trim().slice(0,30):"none"}'
       'function send(path,value){fetch(path,{method:"POST",keepalive:true,'
       'body:JSON.stringify(value)})}'
       'addEventListener("pointerdown",function(t){send("/api/__touch",'
       '{x:Math.round(t.clientX),y:Math.round(t.clientY),on:name(t.target),'
-      'trusted:t.isTrusted})},{capture:true,once:true});'
-      'send("/api/__point",{x:x,y:y,'
-      'hit:!!h&&(e.contains(h)||h.contains(e)),want:name(e),found:name(h),'
+      'trusted:t.isTrusted,matched:e.contains(t.target)})},{capture:true,once:true});'
+      'send("/api/__point",{x:spot?spot[0]:x,y:spot?spot[1]:y,hit:!!spot,'
+      'want:name(e),atCenter:name(h),rect:[r.left,r.top,r.right,r.bottom],'
       'href:location.href,page:[innerWidth,innerHeight,devicePixelRatio]})})()',
     );
     final view = tester.view;
@@ -148,6 +159,9 @@ void main() {
       return touch.isNotEmpty;
     }, seconds: 10);
     lastPress = '$lastPress, 웹이 받은 터치 $touch';
+    final actual = jsonDecode(touch) as Map<String, dynamic>;
+    expect(actual['trusted'], isTrue, reason: lastPress);
+    expect(actual['matched'], isTrue, reason: lastPress);
   }
 
   /// Android는 기기의 뒤로 가기 단추를, iOS는 가장자리 밀기가 부르는 처리를 쓴다.
@@ -388,8 +402,16 @@ void main() {
       await signIn(keepSession: true);
       await goTo('/properties');
       final epoch = controller().epoch;
-      await device('kill-web');
-      await until('새 화면', () => controller().epoch > epoch);
+      final previous = controller().engine;
+      const probe = MethodChannel('agency.sairo.shell.test');
+      expect(await probe.invokeMethod<bool>('terminateLocalRenderer'), isTrue);
+      await until(
+        '새 화면',
+        () =>
+            controller().epoch > epoch &&
+            controller().engine != null &&
+            !identical(controller().engine, previous),
+      );
       await settled('/properties');
       expect(controller().failure, isNull);
       await shot('13-after-process-kill');

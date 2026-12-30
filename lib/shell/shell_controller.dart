@@ -221,7 +221,9 @@ class ShellController extends ChangeNotifier {
       case NavAction.openApp:
         unawaited(_openApp(url, verdict));
       case NavAction.block:
-        break;
+        if (isMainFrame && Uri.tryParse(url)?.scheme == 'http') {
+          ui.showNotice('보안 연결이 아닌 주소는 열 수 없습니다.');
+        }
     }
     return false;
   }
@@ -280,6 +282,8 @@ class ShellController extends ChangeNotifier {
   }
 
   void _onPageStarted(String url) {
+    // 이전 문서의 FileReader는 더 이상 조각을 보낼 수 없다.
+    unawaited(_quietly(_downloads.discardAll));
     // 막은 주소를 비울 때 쓰는 빈 화면이다. 안내를 그대로 둔다.
     if (url == 'about:blank') return;
     _failure = null;
@@ -433,6 +437,9 @@ class ShellController extends ChangeNotifier {
       case OpenAppSettings():
         unawaited(_quietly(native.openSettings));
       case DownloadFailed():
+        unawaited(_quietly(() async {
+          await _downloads.accept(message);
+        }));
         ui.showNotice(
           message.tooLarge
               ? '50MB를 넘는 파일은 앱에서 받을 수 없습니다. PC 웹에서 받아 주세요.'
@@ -464,11 +471,14 @@ class ShellController extends ChangeNotifier {
   // ---- 파일 ----
 
   Future<void> _receive(DownloadMessage message) async {
+    final epoch = _epoch;
+    bool current() =>
+        !_disposed && _phase == ShellPhase.ready && epoch == _epoch;
     try {
       final file = await _downloads.accept(message);
-      if (file != null && !_disposed) await ui.showFile(file);
+      if (file != null && current()) await ui.showFile(file);
     } on Exception {
-      if (!_disposed) ui.showNotice('파일을 받지 못했습니다. 잠시 후 다시 시도해 주세요.');
+      if (current()) ui.showNotice('파일을 받지 못했습니다. 잠시 후 다시 시도해 주세요.');
     }
   }
 
@@ -522,7 +532,6 @@ class ShellController extends ChangeNotifier {
     final old = _engine;
     await _quietly(() async => old?.clearHttpCache());
     await _retire(old);
-    await _quietly(_downloads.discardAll);
     final failed = await cleaner.switchAccount();
     if (_disposed) return;
     if (failed.isNotEmpty) return _cleanupFailed();
@@ -549,7 +558,6 @@ class ShellController extends ChangeNotifier {
       _loginReached = null;
     }
     await _retire(_engine);
-    await _quietly(_downloads.discardAll);
     final failed = await cleaner.signOut();
     if (_disposed) return;
     if (failed.isNotEmpty) return _cleanupFailed();
@@ -570,6 +578,7 @@ class ShellController extends ChangeNotifier {
     _current = null;
     notifyListeners();
     await _quietly(() async => old?.close());
+    await _quietly(_downloads.discardAll);
   }
 
   Future<void> _quietly(Future<void> Function() run) async {

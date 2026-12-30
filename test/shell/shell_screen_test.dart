@@ -160,6 +160,8 @@ void main() {
       await tester.pump();
       expect(find.text('pay.card.example.com'), findsOneWidget);
       expect(await go('http://pay.card.example.com/'), isFalse);
+      await tester.pump();
+      expect(find.text('보안 연결이 아닌 주소는 열 수 없습니다.'), findsOneWidget);
       expect(bench.opener.opened, isEmpty);
       expect(await go('javascript:alert(1)'), isFalse);
       expect(await go('unknownapp://x'), isFalse);

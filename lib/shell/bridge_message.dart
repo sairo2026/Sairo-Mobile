@@ -105,8 +105,12 @@ sealed class BridgeMessage {
         return DownloadEnd(fileId);
       case 'download.error':
         final reason = text('reason', 32);
-        if (!only({'reason'}) || reason == null) return null;
-        return DownloadFailed(tooLarge: reason == 'tooLarge');
+        if (reason == null) return null;
+        final fileId = id();
+        if (!only({'reason'}) && (!only({'reason', 'id'}) || fileId == null)) {
+          return null;
+        }
+        return DownloadFailed(tooLarge: reason == 'tooLarge', id: fileId);
       default:
         return null;
     }
@@ -166,6 +170,7 @@ class DownloadEnd extends DownloadMessage {
 }
 
 class DownloadFailed extends DownloadMessage {
-  const DownloadFailed({required this.tooLarge});
+  const DownloadFailed({required this.tooLarge, this.id});
+  final String? id;
   final bool tooLarge;
 }

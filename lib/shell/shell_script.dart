@@ -71,8 +71,8 @@ function (config) {
   var CHUNK = 240000;
   var serial = 0;
 
-  function fail(reason) {
-    post('download.error', { reason: reason });
+  function fail(reason, id) {
+    post('download.error', id ? { reason: reason, id: id } : { reason: reason });
   }
   function send(blob, name) {
     if (blob.size > config.maxBytes) return fail('tooLarge');
@@ -92,7 +92,7 @@ function (config) {
         return;
       }
       var reader = new FileReader();
-      reader.onerror = function () { fail('read'); };
+      reader.onerror = reader.onabort = function () { fail('read', id); };
       reader.onload = function () {
         var text = String(reader.result);
         post('download.chunk', { id: id, seq: seq, data: text.slice(text.indexOf(',') + 1) });
@@ -100,9 +100,41 @@ function (config) {
         offset += CHUNK;
         next();
       };
-      reader.readAsDataURL(blob.slice(offset, offset + CHUNK));
+      try { reader.readAsDataURL(blob.slice(offset, offset + CHUNK)); }
+      catch (e) { fail('read', id); }
     }
     next();
+  }
+  // Content-Length가 없거나 압축된 응답도 크기 한도를 읽는 중에 적용한다.
+  async function sendResponse(response, name) {
+    var length = response.headers.get('content-length');
+    if (Number(length) > config.maxBytes) {
+      fail('tooLarge');
+      if (response.body) await response.body.cancel().catch(function () {});
+      return;
+    }
+    if (!response.body || !response.body.getReader) {
+      if (length === null || response.headers.has('content-encoding')) return fail('read');
+      return send(await response.blob(), name);
+    }
+    var reader = response.body.getReader();
+    var parts = [], total = 0;
+    try {
+      for (;;) {
+        var chunk = await reader.read();
+        if (chunk.done) break;
+        total += chunk.value.byteLength;
+        if (total > config.maxBytes) {
+          fail('tooLarge');
+          await reader.cancel().catch(function () {});
+          return;
+        }
+        parts.push(chunk.value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    send(new Blob(parts, { type: response.headers.get('content-type') || '' }), name);
   }
   function fromDataUrl(url) {
     var comma = url.indexOf(',');
@@ -145,7 +177,7 @@ function (config) {
           if (!response.ok) throw new Error('status');
           var fileName = name || nameFrom(response.headers.get('content-disposition')) ||
             decodeURIComponent(url.pathname.split('/').pop() || '');
-          return response.blob().then(function (blob) { send(blob, fileName); });
+          return sendResponse(response, fileName);
         })
         .catch(function () { fail('network'); });
       return true;

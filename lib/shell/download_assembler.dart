@@ -39,7 +39,6 @@ class DownloadAssembler {
   final Future<Directory> Function() _directory;
   final _pending = <String, _Pending>{};
   Future<void> _queue = Future.value();
-  int _serial = 0;
 
   /// 조각은 도착한 순서대로 하나씩 처리한다. 파일이 완성되면 돌려주고, 아니면 null이다.
   Future<DownloadedFile?> accept(DownloadMessage message) {
@@ -56,12 +55,17 @@ class DownloadAssembler {
           throw const DownloadException();
         }
         final root = await _directory();
-        final folder = Directory('${root.path}/download-${_serial++}');
-        if (await folder.exists()) await folder.delete(recursive: true);
-        await folder.create(recursive: true);
+        await root.create(recursive: true);
+        // 새 창마다 별도의 조립기가 있어도 경로가 겹치지 않아야 한다.
+        final folder = await root.createTemp('download-');
         final file = File('${folder.path}/${safeFileName(message.name)}');
-        final sink = await file.open(mode: FileMode.writeOnly);
-        _pending[message.id] = _Pending(message, file, sink);
+        try {
+          final sink = await file.open(mode: FileMode.writeOnly);
+          _pending[message.id] = _Pending(message, file, sink);
+        } on FileSystemException {
+          await _removePartial(file);
+          throw const DownloadException();
+        }
         return null;
       case DownloadChunk():
         final item = _pending[message.id];
@@ -78,7 +82,12 @@ class DownloadAssembler {
           await _drop(message.id);
           throw const DownloadException();
         }
-        await item.sink.writeFrom(bytes);
+        try {
+          await item.sink.writeFrom(bytes);
+        } on FileSystemException {
+          await _drop(message.id);
+          throw const DownloadException();
+        }
         item.nextSeq++;
         item.received += bytes.length;
         return null;
@@ -90,30 +99,43 @@ class DownloadAssembler {
           throw const DownloadException();
         }
         _pending.remove(message.id);
-        await item.sink.close();
+        try {
+          await item.sink.close();
+        } on FileSystemException {
+          await _removePartial(item.file);
+          throw const DownloadException();
+        }
         return DownloadedFile(
           path: item.file.path,
           name: item.file.uri.pathSegments.last,
           mime: safeMime(item.begin.mime),
         );
       case DownloadFailed():
-        throw const DownloadException();
+        if (message.id case final id?) await _drop(id);
+        return null;
     }
+  }
+
+  Future<void> _removePartial(File file) async {
+    if (await file.exists()) await file.delete();
+    // 다른 파일까지 지우지 않도록 빈 폴더만 제거한다.
+    if (await file.parent.exists()) await file.parent.delete();
   }
 
   Future<void> _drop(String id) async {
     final item = _pending.remove(id);
     if (item == null) return;
-    await item.sink.close();
-    if (await item.file.exists()) await item.file.delete();
+    try {
+      await item.sink.close();
+    } finally {
+      await _removePartial(item.file);
+    }
   }
 
   /// 받다 만 파일을 모두 지운다(로그아웃·화면 교체).
   Future<void> discardAll() {
     final done = _queue.then((_) async {
-      for (final id in [..._pending.keys]) {
-        await _drop(id);
-      }
+      await Future.wait([..._pending.keys].map(_drop));
     });
     _queue = done.then<void>((_) {}, onError: (_) {});
     return done;

@@ -159,11 +159,13 @@ void main() {
     await until(
       tester,
       '차단',
+      // iOS는 로드 전에 거절하고, Android POST는 로드 시작 시점에 판정할 수 있다.
       () =>
           controller().failure == LoadFailure.blocked ||
-          opener.opened.isNotEmpty,
+          find.text('보안 연결이 아닌 주소는 열 수 없습니다.').evaluate().isNotEmpty,
     );
     await tester.pump(const Duration(seconds: 1));
+    expect(opener.opened, isEmpty);
     expect(await js('location.hostname === "127.0.0.1"'), isFalse);
     await close(tester);
   });

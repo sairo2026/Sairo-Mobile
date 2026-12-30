@@ -63,6 +63,8 @@ void main() {
         'size': BridgeMessage.maxFileBytes + 1,
       }),
       message('download.chunk', {'id': 'a', 'seq': 0}),
+      message('download.error', {'id': '../a', 'reason': 'read'}),
+      message('download.error', {'id': null, 'reason': 'read'}),
     ]) {
       expect(parse(bad), isNull, reason: '$bad');
     }
@@ -137,6 +139,40 @@ void main() {
       );
       await assembler.discardAll();
       expect(folder.listSync(recursive: true).whereType<File>(), isEmpty);
+    });
+
+    test('다른 창에서 같은 이름으로 받아도 첫 창의 파일을 보존한다', () async {
+      final second = DownloadAssembler(() async => folder);
+      const begin = DownloadBegin('same', '목록.csv', 'text/csv', 1);
+      const end = DownloadEnd('same');
+      await assembler.accept(begin);
+      await assembler.accept(DownloadChunk('same', 0, base64Encode([1])));
+      final first = (await assembler.accept(end))!;
+      await second.accept(begin);
+      await second.accept(DownloadChunk('same', 0, base64Encode([2])));
+      final next = (await second.accept(end))!;
+      expect(next.path, isNot(first.path));
+      expect(await File(first.path).readAsBytes(), [1]);
+      expect(await File(next.path).readAsBytes(), [2]);
+    });
+
+    test('읽기 실패한 파일만 지우고 다른 파일을 받는 중에 다시 시작한다', () async {
+      const begin = DownloadBegin('a', 'a.csv', 'text/csv', 2);
+      await assembler.accept(begin);
+      await assembler.accept(DownloadChunk('a', 0, base64Encode([1])));
+      await assembler.accept(const DownloadBegin('b', 'b.csv', '', 1));
+      final failure = parse(message('download.error', {
+        'reason': 'read',
+        'id': 'a',
+      })) as DownloadFailed;
+      await assembler.accept(failure);
+      expect(folder.listSync(), hasLength(1));
+      await assembler.accept(begin);
+      await assembler.accept(DownloadChunk('b', 0, base64Encode([2])));
+      final saved = (await assembler.accept(const DownloadEnd('b')))!;
+      await assembler.discardAll();
+      expect(await File(saved.path).readAsBytes(), [2]);
+      expect(folder.listSync(), hasLength(1));
     });
 
     test('파일 이름에서 경로와 숨은 문자를 없애고 실행 파일은 이름을 바꾼다', () {

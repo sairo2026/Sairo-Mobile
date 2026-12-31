@@ -39,6 +39,25 @@ check_database() {
 check_database
 echo 'Local onboarding passed=3 skipped=0, schema and empty charge ledger verified' >&3
 
+phase=localtls
+tls="$RUNNER_TEMP/trial-tls"
+node "$GITHUB_WORKSPACE/tool/android_real_https.cjs" >"$private_dir/loopback.log" 2>&1 &
+proxy_pid=$!
+# The disposable runner also cleans up if setup fails before the account starts.
+trap 'kill "$proxy_pid" 2>/dev/null || true; cleanup' EXIT
+for attempt in {1..40}; do
+  kill -0 "$proxy_pid"
+  if curl --silent --fail --max-time 2 --noproxy '*' --resolve localhost:9445:127.0.0.1 \
+    --cacert "$GITHUB_WORKSPACE/android/app/src/internalDebug/res/raw/trial_ca.pem" \
+    https://localhost:9445/api/public/launch-offer | jq -e '.published == true and .purchaseEnabled == false' >/dev/null; then
+    break
+  fi
+  [[ "$attempt" != 40 ]]
+  sleep 0.25
+done
+adb -s emulator-5554 reverse tcp:9445 tcp:9445
+adb -s emulator-5554 reverse tcp:9446 tcp:9446
+
 phase=fixture
 adb -s emulator-5554 reverse tcp:3000 tcp:3000
 adb -s emulator-5554 reverse tcp:9321 tcp:9321
@@ -54,12 +73,35 @@ grep -qx 'ready' "$private_dir/trial-account.log"
 phase=android
 cd "$GITHUB_WORKSPACE"
 # No server admin settings, database configuration or test mail access in the app process.
+app_result=0
 (
   unset POSTGRES_PASSWORD POSTGRES_USER E2E_FIXTURE_TOKEN E2E_BOOTSTRAP_INVITATION_FILE
   unset E2E_OPERATOR_STATE E2E_JOURNEY_WORLD
   bash tool/ci_test.sh android-real integration_test/android_real_test.dart \
     --flavor internal -d emulator-5554
-) >&3
+) >&3 || app_result=$?
+# Only the name of an absent milestone may be printed on failure.
+phase=loopback
+[[ -f "$tls/http-reached" && -f "$tls/https-reached" ]]
+phase=securemarkers
+[[ -f "$tls/https-host" && -f "$tls/https-secure" ]]
+if [[ -f "$tls/http-host" && -f "$tls/http-secure" ]]; then
+  echo 'Synthetic scope check: HTTPS=2 HTTP=2' >&3
+elif [[ -f "$tls/http-host" || -f "$tls/http-secure" ]]; then
+  echo 'Synthetic scope check: HTTPS=2 HTTP=1' >&3
+else
+  echo 'Synthetic scope check: HTTPS=2 HTTP=0' >&3
+fi
+phase=loginrequest
+[[ -f "$tls/login-request" && ! -e "$tls/repeated-login" ]]
+phase=loginresponse
+[[ -f "$tls/login-response" ]]
+phase=authorized
+[[ -f "$tls/office-response" ]]
+phase=android
+((app_result == 0))
+phase=signout
+[[ -f "$tls/logout-response" && -f "$tls/signed-out" ]]
 wait "$account_pid"
 phase=reconciliation
 curl --fail --silent --max-time 5 "$E2E_API_ORIGIN/actuator/health" | jq -e '.status == "UP"' >/dev/null

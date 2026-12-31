@@ -124,6 +124,28 @@ void main() {
     }
   });
 
+  test('격리 TLS 서버도 정해진 내부 디버그 웹 포트에서만 연다', () {
+    AppConfig trial(String url, {String? flavor = 'internal', bool release = false}) =>
+        AppConfig.resolve(flavor: flavor, release: release, webOrigin: url);
+    const local = 'https://localhost:9445';
+    expect((trial(local) as ShellConfig).webOrigin.origin, local);
+    for (final candidate in [
+      trial('https://localhost'),
+      trial('https://localhost:9446'),
+      trial('https://127.0.0.1:9445'),
+      trial('https://localhost:9445/other'),
+      trial(local, release: true),
+      trial(local, flavor: 'production'),
+      trial(local, flavor: null),
+    ]) {
+      expect(problem(candidate), ConfigProblemKind.webOriginInvalid);
+    }
+    expect(
+      problem(trial(local, flavor: 'production', release: true)),
+      ConfigProblemKind.productionOverridden,
+    );
+  });
+
   test('정식 릴리스는 어떤 값을 넣어도 https 운영 원점 말고는 열지 않는다', () {
     for (final other in [
       'http://localhost:3000',

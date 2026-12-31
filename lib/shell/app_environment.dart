@@ -103,7 +103,11 @@ sealed class AppConfig {
     if (productionHosts.contains(origin.host)) {
       return const ConfigProblem(ConfigProblemKind.testUsesProduction);
     }
-    if (origin.isScheme('https') && origin.origin != trialOrigin) {
+    // 실서버 시험은 internal 디버그에서만 전용 로컬 TLS 포트를 쓴다.
+    final localTrial = allowLocal && origin.origin == 'https://localhost:9445';
+    if (origin.isScheme('https') &&
+        origin.origin != trialOrigin &&
+        !localTrial) {
       return const ConfigProblem(ConfigProblemKind.webOriginInvalid);
     }
     return ShellConfig(channel: channel, webOrigin: origin, apiBaseUrl: api);

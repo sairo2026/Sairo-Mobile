@@ -47,6 +47,7 @@ jobs:
       - name: Compile only the internal Android trial
         run: |
           test ! -e android/key.properties
+          bash tool/android_real_tls.sh > "$RUNNER_TEMP/tls-setup.log" 2>&1
           flutter pub get > "$RUNNER_TEMP/dependencies.log" 2>&1
           flutter build apk --debug --flavor internal --target-platform android-x64 --target integration_test/android_real_test.dart > "$RUNNER_TEMP/internal-build.log" 2>&1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

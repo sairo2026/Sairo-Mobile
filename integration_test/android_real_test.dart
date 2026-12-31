@@ -3,14 +3,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sairo_mobile/main.dart' as app;
 import 'package:sairo_mobile/shell/app_environment.dart';
 import 'package:sairo_mobile/shell/shell_controller.dart';
 import 'package:sairo_mobile/shell/shell_screen.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
-const _origin = 'http://localhost:3000';
+const _origin = 'https://localhost:9445';
 
 // The disposable owner comes only from the pinned trial on this hosted emulator.
 // No browser cookies, session exports or credentials are built into the APK.
@@ -40,10 +42,31 @@ void main() {
   ) async {
     expect(Platform.isAndroid, isTrue);
     expect(appFlavor, 'internal');
+    // Use the same WebView engine for a local control before any login. Only
+    // two inert marker cookies exist here. The form itself always uses TLS.
+    final control = WebViewController();
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: WebViewWidget(controller: control),
+      ),
+    );
+    for (final local in ['http://localhost:9446', _origin]) {
+      await control.loadRequest(Uri.parse('$local/_internal_scope'));
+      final limit = DateTime.now().add(const Duration(seconds: 20));
+      while (DateTime.now().isBefore(limit)) {
+        await tester.pump(const Duration(milliseconds: 250));
+        if (await control.currentUrl() == '$local/_internal_scope/result') break;
+      }
+      expect(await control.currentUrl(), '$local/_internal_scope/result');
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
     final config = AppConfig.resolve(
       flavor: appFlavor,
       release: false,
       webOrigin: _origin,
+      // Version policy is a separate unauthenticated loopback API call.
+      apiBaseUrl: 'http://127.0.0.1:3000',
     );
     expect(config, isA<ShellConfig>());
     expect((config as ShellConfig).webOrigin.origin, _origin);
@@ -105,14 +128,27 @@ void main() {
       'e.dispatchEvent(new Event("input",{bubbles:true}))}'
       'put("input[autocomplete=username]",${jsonEncode(owner['email'])});'
       'put("input[autocomplete=current-password]",${jsonEncode(owner['password'])});'
-      'document.querySelector("form").requestSubmit()})()',
+      '})()',
     );
     owner.clear();
     await until(
+      'form ready',
+      () => flag(
+        'location.origin==="$_origin" && location.pathname==="/login/email"'
+        ' && !!document.querySelector("input[autocomplete=username]")?.value'
+        ' && !!document.querySelector("input[autocomplete=current-password]")?.value'
+        ' && !!document.querySelector("form button[type=submit]:enabled")',
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await evaluate(
+      'if(location.origin==="$_origin" && location.pathname==="/login/email")'
+      'document.querySelector("form button[type=submit]:enabled").click()',
+    );
+    await until(
       'signed in',
       () => flag(
-        'location.origin==="$_origin" && ["/home","/billing"].includes(location.pathname)'
-        ' && !!document.querySelector("nav[data-mobile-tab-bar=shown]")',
+        'location.origin==="$_origin" && ["/home","/billing"].includes(location.pathname)',
       ),
     );
 
@@ -130,6 +166,10 @@ void main() {
     );
     await until('active office', () => flag('window.__verifiedTrial===true'));
 
+    await until(
+      'mobile menu',
+      () => flag('!!document.querySelector("nav[data-mobile-tab-bar=shown]")'),
+    );
     for (final target in ['/customers', '/properties']) {
       final link = 'document.querySelector(\'nav[data-mobile-tab-bar=shown] a[href="$target"]\')';
       await until('tab $target', () => flag('!!$link?.offsetWidth'));
@@ -157,6 +197,9 @@ void main() {
         isTrue,
       );
     }
+
+    await shell().engine!.load(Uri.parse('$_origin/home'));
+    await path('/home');
 
     // Trigger logout in the page and require both WebView disposal and server rejection.
     final before = shell().epoch;

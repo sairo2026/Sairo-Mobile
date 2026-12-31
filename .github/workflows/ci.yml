@@ -15,9 +15,12 @@ concurrency:
 
 env:
   # 시험본이 여는 웹 주소. 운영 주소를 넣으면 앱이 시작을 거부한다.
+  API_PROXY_TARGET: http://127.0.0.1:8080
+  NEXT_TELEMETRY_DISABLED: '1'
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
   TEST_WEB_ORIGIN: https://trial.sairo.agency
   # 앱으로 열어 보는 실제 웹. 공개 저장소 sairo2026/Sairo-FE의 main 커밋을 고정한다.
-  WEB_COMMIT: 974364931ac7a8b9d2d3ae1b6f27448ac78df5e8
+  WEB_COMMIT: d52f8e206cba40357b0b599871fe3eb154c4323c
 
 jobs:
   analyze-and-test:
@@ -30,86 +33,36 @@ jobs:
       - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4 # v2
         with:
           channel: stable
-          cache: true
-      - run: flutter pub get
-      - name: Keep the resolved lockfile when it differs
+          cache: false
+      - name: Resolve Flutter dependencies
+        run: flutter pub get > "$RUNNER_TEMP/pub.log" 2>&1
+      - name: Check dependency resolution
         run: |
-          if ! git diff --quiet -- pubspec.lock; then
-            echo "pubspec.lock is out of date. Commit the version from the artifact."
-            echo "LOCK_CHANGED=true" >> "$GITHUB_ENV"
-          fi
-      - if: env.LOCK_CHANGED == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pubspec-lock-${{ github.run_id }}-${{ github.run_attempt }}
-          path: pubspec.lock
-          retention-days: 1
-      - run: flutter analyze
-      - run: flutter test
+          test -s pubspec.lock
+          if ! git diff --quiet -- pubspec.lock; then echo "Resolved lockfile differs"; fi
+      - name: Analyze Flutter code
+        run: flutter analyze > "$RUNNER_TEMP/analyze.log" 2>&1
+      - name: Run unit and widget tests
+        run: bash tool/ci_test.sh unit
       - name: Compile Android debug APK with the previous native screens
-        env:
-          TEST_ORIGIN: https://trial.sairo.agency
         run: |
-          if [[ -n "$TEST_ORIGIN" ]]; then
-            # Only an approved bare HTTPS origin is valid. Never include credentials or a path.
-            [[ "$TEST_ORIGIN" =~ ^https://[a-z0-9-]+\.sairo\.agency$ ]]
-          fi
-          flutter build apk --debug --flavor production --no-pub \
-            --dart-define=APP_ENTRY=native \
-            --dart-define="API_BASE_URL=$TEST_ORIGIN"
-      - name: Verify unsigned release is blocked
+          test "$TEST_WEB_ORIGIN" = https://trial.sairo.agency
+          flutter build apk --debug --flavor production --no-pub --dart-define=APP_ENTRY=native --dart-define="API_BASE_URL=$TEST_WEB_ORIGIN" > "$RUNNER_TEMP/debug.log" 2>&1
+      - name: Verify release signing is blocked by default
         working-directory: android
         run: |
+          test ! -e key.properties
           if bash gradlew :app:preProductionReleaseBuild --console=plain > "$RUNNER_TEMP/signing-check.log" 2>&1; then
-            echo "Release task unexpectedly accepted missing signing configuration."
             exit 1
           fi
           grep -q 'Release signing is unavailable' "$RUNNER_TEMP/signing-check.log"
-      - name: Verify internal Android test package
-        if: github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        env:
-          TEST_ORIGIN: https://trial.sairo.agency
-        run: |
-          set -euo pipefail
-          apk=build/app/outputs/flutter-apk/app-production-debug.apk
-          tools="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
-          "$tools" verify --verbose "$apk"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" > "$RUNNER_TEMP/debug-manifest.xml"
-          python3 - "$apk" "$RUNNER_TEMP/debug-manifest.xml" <<'PY'
-          import os, sys, zipfile, xml.etree.ElementTree as et
-          root = et.parse(sys.argv[2]).getroot()
-          android = '{http://schemas.android.com/apk/res/android}'
-          assert root.get('package') == 'agency.sairo.sairo_mobile.debug'
-          app = root.find('application')
-          for name, expected in [('debuggable', 'true'), ('allowBackup', 'false'), ('usesCleartextTraffic', 'false')]:
-              if app.get(android + name) != expected:
-                  raise ValueError('Unexpected Android flag: ' + name)
-          with zipfile.ZipFile(sys.argv[1]) as z:
-              kernel = z.read('assets/flutter_assets/kernel_blob.bin')
-              if os.environ['TEST_ORIGIN'].encode() not in kernel:
-                  raise ValueError('Test API origin unavailable')
-          print('Debug package, HTTPS API, backup and cleartext checks passed')
-          PY
-          mkdir -p test-apk
-          cp "$apk" test-apk/Sairo-test.apk
-          cp docs/android-test.md test-apk/
-          git rev-parse HEAD > test-apk/COMMIT.txt
-          cd test-apk
-          sha256sum Sairo-test.apk > SHA256SUMS
-      - name: Keep test APK for one day in the private repository
-        if: github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Sairo-Android-test-${{ github.run_id }}-${{ github.run_attempt }}
-          path: test-apk/
-          retention-days: 1
-          if-no-files-found: error
-          compression-level: 0
+      - name: Check the debug APK identity and isolated API
+        run: python3 tool/check_android_packages.py debug
 
   android-release:
-    name: Android release builds (unsigned store bundle, test-signed internal APK)
+    name: Android unsigned release APK and AAB validation
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,76 +70,21 @@ jobs:
       - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4 # v2
         with:
           channel: stable
-          cache: true
-      - run: flutter pub get
-      - name: Build the store configuration without a signing key
+          cache: false
+      - name: Resolve Flutter dependencies
+        run: flutter pub get > "$RUNNER_TEMP/pub.log" 2>&1
+      - name: Build unsigned Android production and internal configurations
         env:
           ORG_GRADLE_PROJECT_sairoUnsignedRelease: 'true'
         run: |
-          # Release builds resolve plugins again so that test-only plugins are left out.
-          flutter build appbundle --release --flavor production
-          flutter build apk --release --flavor production
-      - name: Build the internal test APK
-        run: |
-          [[ "$TEST_WEB_ORIGIN" =~ ^https://[a-z0-9-]+\.sairo\.agency$ ]]
-          flutter build apk --release --flavor internal --dart-define="WEB_ORIGIN=$TEST_WEB_ORIGIN"
-      - name: Check signing, identity and network settings
-        run: |
           set -euo pipefail
-          find build/app/outputs -name '*.apk' -o -name '*.aab' | xargs ls -l
-          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
-          analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
-          production="$(find build/app/outputs/apk/production/release -name '*.apk')"
-          internal=build/app/outputs/flutter-apk/app-internal-release.apk
-          if "$signer" verify "$production"; then echo 'Store APK must stay unsigned in CI'; exit 1; fi
-          if unzip -l build/app/outputs/bundle/productionRelease/app-production-release.aab | grep -E 'META-INF/.*\.(RSA|DSA|EC)$'; then
-            echo 'Store bundle must stay unsigned in CI'; exit 1
-          fi
-          "$signer" verify --print-certs "$internal" | grep -i 'Android Debug'
-          "$analyzer" manifest print "$production" > "$RUNNER_TEMP/production.xml"
-          "$analyzer" manifest print "$internal" > "$RUNNER_TEMP/internal.xml"
-          python3 - "$RUNNER_TEMP" "$production" "$internal" <<'PY'
-          import sys, zipfile, xml.etree.ElementTree as et
-          a = '{http://schemas.android.com/apk/res/android}'
-          folder, production, internal = sys.argv[1:]
-          for name, package, links in [('production', 'agency.sairo.sairo_mobile', True), ('internal', 'agency.sairo.sairo_mobile.internal', False)]:
-              root = et.parse(f'{folder}/{name}.xml').getroot()
-              app = root.find('application')
-              assert root.get('package') == package, root.get('package')
-              assert 'RendererProbe' not in app.get(a + 'name', '')
-              assert app.get(a + 'debuggable') in (None, 'false')
-              assert app.get(a + 'allowBackup') == 'false'
-              assert app.get(a + 'usesCleartextTraffic') == 'false'
-              verified = [f for f in app.iter('intent-filter') if f.get(a + 'autoVerify') == 'true']
-              assert bool(verified) == links, name
-              hosts = {d.get(a + 'host') for f in verified for d in f.iter('data')} - {None}
-              assert hosts == ({'app.sairo.agency'} if links else set()), hosts
-              permissions = sorted(p.get(a + 'name') for p in root.iter('uses-permission'))
-              assert 'android.permission.CAMERA' not in permissions
-              print(name, package, permissions)
-          def code(path):
-              with zipfile.ZipFile(path) as z:
-                  return z.read('lib/arm64-v8a/libapp.so')
-          assert b'https://app.sairo.agency' in code(production)
-          import os
-          assert os.environ['TEST_WEB_ORIGIN'].encode() in code(internal)
-          assert os.environ['TEST_WEB_ORIGIN'].encode() not in code(production)
-          PY
-          mkdir -p release-check
-          cp "$internal" release-check/Sairo-internal.apk
-          cp "$production" release-check/Sairo-production-UNSIGNED.apk
-          cp build/app/outputs/bundle/productionRelease/app-production-release.aab release-check/Sairo-production-UNSIGNED.aab
-          git rev-parse HEAD > release-check/COMMIT.txt
-          cd release-check && sha256sum Sairo-* > SHA256SUMS && cat SHA256SUMS
-      - name: Keep the builds for one day in the private repository
-        if: github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Sairo-Android-release-check-${{ github.run_id }}-${{ github.run_attempt }}
-          path: release-check/
-          retention-days: 1
-          if-no-files-found: error
-          compression-level: 0
+          test ! -e android/key.properties
+          test "$TEST_WEB_ORIGIN" = https://trial.sairo.agency
+          flutter build appbundle --release --flavor production > "$RUNNER_TEMP/bundle.log" 2>&1
+          flutter build apk --release --flavor production > "$RUNNER_TEMP/store.log" 2>&1
+          flutter build apk --release --flavor internal --dart-define="WEB_ORIGIN=$TEST_WEB_ORIGIN" > "$RUNNER_TEMP/internal.log" 2>&1
+      - name: Verify Android output files, identity, signing and network policy
+        run: python3 tool/check_android_packages.py release
 
   web-app:
     name: Build the pinned web app and check its mock server
@@ -205,49 +103,24 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - name: Build the web app as in production, with the API on this machine
+      - name: Build the pinned web app against the loopback API
         working-directory: sairo-web
-        env:
-          NEXT_TELEMETRY_DISABLED: '1'
-          API_PROXY_TARGET: http://127.0.0.1:8080
         run: |
+          set -euo pipefail
           test "$(git rev-parse HEAD)" = "$WEB_COMMIT"
-          npm ci --no-audit --no-fund
-          npm run build
-          tar --exclude=.next/cache -czf ../web-build.tgz .next
-      - name: Start the web app and the mock API
-        run: bash tool/start_web_app.sh sairo-web
-      - name: Check sign-in and the main lists
-        run: |
-          set -uo pipefail
-          web=http://localhost:3000
-          jar="$RUNNER_TEMP/jar"
-          failed=0
-          check() {
-            local want="$1" got; shift
-            got="$(curl -s -o "$RUNNER_TEMP/body" -w '%{http_code}' -b "$jar" -c "$jar" "$@")"
-            echo "$got (want $want) ${*: -1}: $(head -c 300 "$RUNNER_TEMP/body" | tr '\n' ' ')"
-            [ "$got" = "$want" ] || failed=1
-          }
-          check 200 $web/login
-          check 401 $web/api/auth/context
-          check 200 -H 'content-type: application/json' -d '{"email":"agent@example.com","password":"mock-password-1"}' $web/api/auth/login
-          check 200 $web/api/auth/context
-          grep -q OWNER "$RUNNER_TEMP/body" || { echo 'not OWNER'; failed=1; }
-          for path in home customers properties visit-coordinations; do check 200 "$web/api/$path"; done
-          exit $failed
-      - if: always()
-        run: for f in sairo-web/app-*.log; do echo "== $f"; tail -n 60 "$f"; done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: web-build-${{ github.run_id }}-${{ github.run_attempt }}
-          path: web-build.tgz
-          retention-days: 1
-          compression-level: 0
+          test "$API_PROXY_TARGET" = http://127.0.0.1:8080
+          npm ci --no-audit --no-fund > "$RUNNER_TEMP/npm-install.log" 2>&1
+          npm run build > "$RUNNER_TEMP/web-build.log" 2>&1
+          test -s .next/BUILD_ID
+      - name: Start the isolated web app and synthetic API
+        env:
+          DEVICE_KIND: web
+        run: SHOT_DIR="$RUNNER_TEMP/device-shots" bash tool/start_web_app.sh sairo-web > "$RUNNER_TEMP/web-start.log" 2>&1
+      - name: Check sign-in and main lists without publishing responses
+        run: bash tool/check_local_web.sh
 
   android-webview:
     name: Android WebView integration test
-    needs: web-app
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -257,20 +130,19 @@ jobs:
       - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4 # v2
         with:
           channel: stable
-          cache: true
-      - run: flutter pub get
+          cache: false
+      - name: Resolve Flutter dependencies
+        run: flutter pub get > "$RUNNER_TEMP/pub.log" 2>&1
       - name: Free disk space for the emulator image
         run: |
-          df -h /
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/share/swift
-          df -h /
       - name: Allow the emulator to use hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Compile before starting the emulator
-        run: flutter build apk --debug --flavor internal --target-platform android-x64 --target integration_test/shell_test.dart
+        run: flutter build apk --debug --flavor internal --target-platform android-x64 --target integration_test/shell_test.dart > "$RUNNER_TEMP/emulator-build.log" 2>&1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: sairo2026/Sairo-FE
@@ -280,18 +152,19 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: web-build-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Prepare the web app
+      - name: Build the pinned web app against the loopback API
+        working-directory: sairo-web
         run: |
-          tar -xzf web-build.tgz -C sairo-web
-          cd sairo-web && npm ci --no-audit --no-fund
-      - name: Start the web app and the mock API
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$WEB_COMMIT"
+          test "$API_PROXY_TARGET" = http://127.0.0.1:8080
+          npm ci --no-audit --no-fund > "$RUNNER_TEMP/npm-install.log" 2>&1
+          npm run build > "$RUNNER_TEMP/web-build.log" 2>&1
+          test -s .next/BUILD_ID
+      - name: Start the isolated web app and synthetic API
         env:
           DEVICE_KIND: android
-          SHOT_DIR: ${{ github.workspace }}/screenshots
-        run: bash tool/start_web_app.sh sairo-web
+        run: SHOT_DIR="$RUNNER_TEMP/device-shots" bash tool/start_web_app.sh sairo-web > "$RUNNER_TEMP/web-start.log" 2>&1
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
@@ -301,24 +174,9 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: bash tool/run_android_integration.sh
-      - name: Show what the web app test did
-        if: always()
-        run: grep -aE '^(REPORT|TAP|TOUCH|ERROR|UNHANDLED|5[0-9][0-9] )' sairo-web/app-mock.log | cut -c1-900 | tail -n 200 || true
-      - name: Keep screenshots of synthetic data and server logs
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: web-app-screens-android-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            screenshots/
-            sairo-web/app-mock.log
-            sairo-web/app-web.log
-          retention-days: 7
-          if-no-files-found: warn
 
   ios:
     name: iOS release build and WKWebView integration test
-    needs: web-app
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -328,27 +186,31 @@ jobs:
       - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4 # v2
         with:
           channel: stable
-          cache: true
-      - run: flutter pub get
+          cache: false
+      - name: Resolve Flutter dependencies
+        run: flutter pub get > "$RUNNER_TEMP/pub.log" 2>&1
       - name: Build the store configuration without signing
         run: |
           # Release builds resolve plugins again so that test-only plugins are left out.
-          flutter build ios --release --no-codesign --flavor production
+          flutter build ios --release --no-codesign --flavor production > "$RUNNER_TEMP/ios-production.log" 2>&1
           app=build/ios/iphoneos/Runner.app
           plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Info.plist"; }
           test -x "$app/Runner"
           test "$(plist CFBundleIdentifier)" = agency.sairo.sairoMobile
           test "$(plist CFBundleDisplayName)" = 사이로
           test ! -e "$app/embedded.mobileprovision"
-          if plist NSAppTransportSecurity; then echo 'Release must keep the default transport security'; exit 1; fi
+          if plist NSAppTransportSecurity >/dev/null 2>&1; then echo 'Release must keep the default transport security'; exit 1; fi
           grep -q 'https://app.sairo.agency' "$app/Frameworks/App.framework/App"
-          if find "$app" -iname '*integration_test*' | grep .; then echo 'Release must not contain the test plugin'; exit 1; fi
+          if test -n "$(find "$app" -iname '*integration_test*' -print -quit)"; then echo 'Release must not contain the test plugin'; exit 1; fi
           plutil -lint ios/Runner/Runner-production.entitlements
       - name: Build the internal test configuration without signing
         run: |
           [[ "$TEST_WEB_ORIGIN" =~ ^https://[a-z0-9-]+\.sairo\.agency$ ]]
-          flutter build ios --release --no-codesign --flavor internal --dart-define="WEB_ORIGIN=$TEST_WEB_ORIGIN"
+          flutter build ios --release --no-codesign --flavor internal --dart-define="WEB_ORIGIN=$TEST_WEB_ORIGIN" > "$RUNNER_TEMP/ios-internal.log" 2>&1
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' build/ios/iphoneos/Runner.app/Info.plist)" = agency.sairo.sairoMobile.internal
+          test -x build/ios/iphoneos/Runner.app/Runner
+          test ! -e build/ios/iphoneos/Runner.app/embedded.mobileprovision
+          grep -aq "$TEST_WEB_ORIGIN" build/ios/iphoneos/Runner.app/Frameworks/App.framework/App
       - name: Start an iPhone simulator
         run: |
           python3 - <<'PY'
@@ -357,11 +219,10 @@ jobs:
           version = lambda key: tuple(int(n) for n in key.rsplit('iOS-', 1)[1].split('-'))
           choices = [(version(key), d['name'], d['udid']) for key, found in devices.items() if '.iOS-' in key for d in found if d['name'].startswith('iPhone')]
           runtime, name, udid = max(choices)
-          print(runtime, name)
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               print('SIM_UDID=' + udid, file=env)
           PY
-          xcrun simctl bootstatus "$(tail -1 "$GITHUB_ENV" | cut -d= -f2)" -b
+          xcrun simctl bootstatus "$(tail -1 "$GITHUB_ENV" | cut -d= -f2)" -b > "$RUNNER_TEMP/simulator.log" 2>&1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: sairo2026/Sairo-FE
@@ -371,37 +232,24 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: web-build-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Prepare the web app
+      - name: Build the pinned web app against the loopback API
+        working-directory: sairo-web
         run: |
-          tar -xzf web-build.tgz -C sairo-web
-          cd sairo-web && npm ci --no-audit --no-fund
-      - name: Start the web app and the mock API
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$WEB_COMMIT"
+          test "$API_PROXY_TARGET" = http://127.0.0.1:8080
+          npm ci --no-audit --no-fund > "$RUNNER_TEMP/npm-install.log" 2>&1
+          npm run build > "$RUNNER_TEMP/web-build.log" 2>&1
+          test -s .next/BUILD_ID
+      - name: Start the isolated web app and synthetic API
         env:
           DEVICE_KIND: ios
-          SHOT_DIR: ${{ github.workspace }}/screenshots
-        run: bash tool/start_web_app.sh sairo-web
+        run: SHOT_DIR="$RUNNER_TEMP/device-shots" bash tool/start_web_app.sh sairo-web > "$RUNNER_TEMP/web-start.log" 2>&1
       - name: Test on the simulator
         run: |
           # Only this simulator build may reach the test server on the same device over HTTP.
           /usr/libexec/PlistBuddy -c 'Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true' ios/Runner/Info.plist
           failed=0
-          flutter test integration_test/shell_test.dart --flavor internal -d "$SIM_UDID" || failed=1
-          flutter test integration_test/web_app_test.dart --flavor internal -d "$SIM_UDID" --dart-define=WEB_ORIGIN=http://localhost:3000 || failed=1
-          exit $failed
-      - name: Show what the web app test did
-        if: always()
-        run: grep -aE '^(REPORT|TAP|TOUCH|ERROR|UNHANDLED|5[0-9][0-9] )' sairo-web/app-mock.log | cut -c1-900 | tail -n 200 || true
-      - name: Keep screenshots of synthetic data and server logs
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: web-app-screens-ios-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            screenshots/
-            sairo-web/app-mock.log
-            sairo-web/app-web.log
-          retention-days: 7
-          if-no-files-found: warn
+          bash tool/ci_test.sh shell integration_test/shell_test.dart --flavor internal -d "$SIM_UDID" || failed=1
+          bash tool/ci_test.sh ios integration_test/web_app_test.dart --flavor internal -d "$SIM_UDID" --dart-define=WEB_ORIGIN=http://localhost:3000 || failed=1
+          exit "$failed"

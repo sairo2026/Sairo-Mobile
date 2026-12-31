@@ -33,6 +33,11 @@ check_database() {
      EXISTS(SELECT FROM flyway_schema_history WHERE version = '146' AND success)
      AND EXISTS(SELECT FROM flyway_schema_history WHERE version = '147' AND success)
      AND EXISTS(SELECT FROM flyway_schema_history WHERE version = '148' AND success)
+     AND EXISTS(SELECT FROM flyway_schema_history WHERE version = '149' AND success)
+     AND EXISTS(SELECT FROM pg_attribute WHERE attrelid = 'public.billing_invoice'::regclass
+                AND attname = 'service_period_end' AND NOT attisdropped)
+     AND EXISTS(SELECT FROM pg_trigger WHERE tgrelid = 'public.billing_invoice'::regclass
+                AND tgname = 'billing_guard_first_paid_service_period' AND tgenabled IN ('O', 'A'))
      AND EXISTS(SELECT FROM pg_index WHERE indexrelid = to_regclass('public.ix_contract_active_office_count')
                 AND indrelid = 'public.contract'::regclass AND indisvalid AND indisready)
      AND NOT EXISTS(SELECT FROM flyway_schema_history WHERE NOT success)
@@ -115,6 +120,8 @@ phase=signout
 wait "$account_pid"
 phase=subscription
 [[ -f "$tls/billing-read" && ! -e "$tls/billing-write" ]]
+phase=invoices
+[[ -f "$tls/invoice-read" ]]
 phase=reconciliation
 curl --fail --silent --max-time 5 "$E2E_API_ORIGIN/actuator/health" | jq -e '.status == "UP"' >/dev/null
 check_database

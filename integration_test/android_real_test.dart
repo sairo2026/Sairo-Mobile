@@ -212,6 +212,20 @@ void main() {
       expect(await flag(purchaseActionsAbsent), isTrue);
     }
 
+    // This office has a free trial only. The real invoice list must report the
+    // empty state while preserving access to refund history.
+    await shell().engine!.load(Uri.parse('$_origin/billing/invoices'));
+    await path('/billing/invoices');
+    await until(
+      'invoice history',
+      () => flag(
+        'document.body.innerText.includes("아직 결제 내역이 없습니다.") && '
+        'Array.from(document.links).some((a)=>a.origin===location.origin && '
+        'a.pathname==="/billing/refunds" && a.offsetWidth>0 && a.offsetHeight>0)',
+      ),
+    );
+    expect(await flag(purchaseActionsAbsent), isTrue);
+
     await shell().engine!.load(Uri.parse('$_origin/home'));
     await path('/home');
 

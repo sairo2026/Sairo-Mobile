@@ -401,6 +401,86 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('채널이 없는 문서에서 직접 알린 회원 로그아웃도 기기 자료를 정리한다', (
+    tester,
+  ) async {
+    await open(tester);
+    await onPage(tester, '/home');
+    await run('signIn()');
+    await until(tester, '로그인', () => js('document.title === "signed-in"'));
+    final previous = controller().epoch;
+    final web = native.websiteCleanups;
+    final files = native.fileCleanups;
+    await run(
+      'window.BroadcastChannel = undefined;'
+      'window.__sairoShell.sessionChanged("signed-in");'
+      'window.__sairoShell.sessionChanged("signed-in");',
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(controller().epoch, previous);
+    expect(native.fileCleanups, files);
+    expect(await js('typeof window.BroadcastChannel === "undefined"'), isTrue);
+
+    await run(
+      'window.__sairoShell.sessionChanged("signed-out");'
+      'location.assign("/login");',
+    );
+    await until(
+      tester,
+      '회원 정리 후 재시작',
+      () =>
+          controller().epoch >= previous + 2 &&
+          controller().phase == ShellPhase.ready,
+    );
+    await onPage(tester, '/login');
+    expect(native.websiteCleanups, web + 1);
+    // Starting the replacement can also clean any interrupted file operation.
+    expect(native.fileCleanups, greaterThan(files));
+    expect(site.lastCookie, isNot(contains('session=')));
+    expect(await js('localStorage.length === 0'), isTrue);
+    expect(await js('sessionStorage.length === 0'), isTrue);
+    expect(await controller().engine!.canGoBack(), isFalse);
+    await close(tester);
+  });
+
+  testWidgets('회원 만료 안내와 복귀 정보를 지우지 않고 재인증 후 메뉴를 복원한다', (
+    tester,
+  ) async {
+    await open(tester);
+    await onPage(tester, '/home');
+    final previous = controller().epoch;
+    final files = native.fileCleanups;
+    final web = native.websiteCleanups;
+    await run(
+      'sessionStorage.setItem("return", "/tasks");'
+      'document.title = "expired";'
+      'window.__sairoShell.sessionExpired();',
+    );
+    await until(tester, '임시 파일 정리', () => native.fileCleanups > files);
+    expect(controller().canUseFiles, isFalse);
+    expect(controller().epoch, previous);
+    expect(await js('document.title === "expired"'), isTrue);
+    await run('location.assign("/login")');
+    await onPage(tester, '/login');
+    expect(await js('sessionStorage.getItem("return") === "/tasks"'), isTrue);
+    await run('signIn()');
+    await until(tester, '재인증', () => js('document.title === "signed-in"'));
+    await run(
+      'window.__sairoShell.sessionChanged("signed-in");'
+      'location.assign(sessionStorage.getItem("return"));',
+    );
+    await until(
+      tester,
+      '교체된 화면',
+      () => controller().epoch >= previous + 2 && controller().canUseFiles,
+    );
+    await onPage(tester, '/tasks');
+    expect(site.lastCookie, contains('session=member-a'));
+    expect(native.websiteCleanups, web);
+    expect(await controller().engine!.canGoBack(), isFalse);
+    await close(tester);
+  });
+
   testWidgets('서버 오류와 연결 끊김을 안내하고 다시 시도하면 복구한다', (tester) async {
     await open(tester);
     await onPage(tester, '/home');

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
+
 /// 운영 웹 주소. 정식 빌드는 이 값만 쓰며 빌드 인자로 바꿀 수 없다.
 const productionWebOrigin = 'https://app.sairo.agency';
 const productionApiOrigin = 'https://api.sairo.agency';
@@ -41,6 +43,7 @@ sealed class AppConfig {
   factory AppConfig.resolve({
     required String? flavor,
     required bool release,
+    bool debug = kDebugMode,
     String entry = '',
     String webOrigin = '',
     String apiBaseUrl = '',
@@ -49,7 +52,8 @@ sealed class AppConfig {
         ? AppChannel.production
         : AppChannel.test;
     final isTest = channel == AppChannel.test;
-    final allowLocal = flavor == 'internal' && !release;
+    // Profile 빌드도 release가 아니므로 디버그 빌드 여부를 별도로 확인한다.
+    final allowLocal = flavor == 'internal' && kDebugMode && debug && !release;
 
     Uri? api;
     if (apiBaseUrl.isNotEmpty) {

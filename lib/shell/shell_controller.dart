@@ -30,6 +30,7 @@ abstract class ShellUi {
 
   /// 겹쳐 연 창에서 로그아웃했다. 첫 창에 정리를 맡긴다.
   void signedOutInWindow();
+  void expiredInWindow();
 }
 
 enum ShellPhase { starting, ready, cleaning, cleanupFailed }
@@ -92,6 +93,10 @@ class ShellController extends ChangeNotifier {
   bool _disposed = false;
   bool _sessionSeen = false;
   bool _rebuildPending = false;
+  Future<void>? _expiryCleanup;
+  bool get _expired => _expiryCleanup != null;
+  bool get canUseFiles =>
+      !_disposed && _phase == ShellPhase.ready && !_expired;
   DateTime? _crashedAt;
   DateTime? _paymentUntil;
 
@@ -321,7 +326,9 @@ class ShellController extends ChangeNotifier {
       unawaited(_switchAccount(uri));
       return;
     }
-    if (!isWindow) unawaited(_quietly(() => lastSection.remember(uri)));
+    if (!isWindow && !_expired) {
+      unawaited(_quietly(() => lastSection.remember(uri)));
+    }
   }
 
   static bool _isEntryPath(Uri uri) {
@@ -370,6 +377,7 @@ class ShellController extends ChangeNotifier {
   Future<bool> goBack() async {
     final engine = _engine;
     if (engine == null || _phase != ShellPhase.ready) return false;
+    if (_expired && externalHost == null) return false;
     if (_failure == null && externalHost == null && _current != null) {
       try {
         if (await engine.evaluateFlag(
@@ -394,6 +402,7 @@ class ShellController extends ChangeNotifier {
   }
 
   void _onPushPath(String path) {
+    if (_expired) return;
     final target = policy.resolvePushPath(path);
     if (target != null) _navigateFromOutside(target);
   }
@@ -406,7 +415,7 @@ class ShellController extends ChangeNotifier {
   }
 
   Future<void> onPaused() async {
-    if (!isWindow && _phase == ShellPhase.ready) {
+    if (!isWindow && !_expired && _phase == ShellPhase.ready) {
       await _quietly(lastSection.touch);
     }
   }
@@ -420,6 +429,9 @@ class ShellController extends ChangeNotifier {
       isMainFrame: raw.isMainFrame,
       webOrigin: policy.webOrigin,
     );
+    if (!canUseFiles && (message is DownloadMessage || message is PrintPage)) {
+      return;
+    }
     switch (message) {
       case null:
         return;
@@ -427,6 +439,12 @@ class ShellController extends ChangeNotifier {
         if (message.hasPrincipal) _sessionSeen = true;
       case SessionSignedIn():
         _onSignedIn();
+      case SessionExpired():
+        if (isWindow) {
+          ui.expiredInWindow();
+        } else {
+          _expire();
+        }
       case SessionSignedOut():
         // 겹쳐 연 창과 첫 창이 같은 알림을 받을 수 있다. 정리는 첫 창이 한 번만 한다.
         isWindow ? ui.signedOutInWindow() : signOut();
@@ -472,8 +490,7 @@ class ShellController extends ChangeNotifier {
 
   Future<void> _receive(DownloadMessage message) async {
     final epoch = _epoch;
-    bool current() =>
-        !_disposed && _phase == ShellPhase.ready && epoch == _epoch;
+    bool current() => canUseFiles && epoch == _epoch;
     try {
       final file = await _downloads.accept(message);
       if (file != null && current()) await ui.showFile(file);
@@ -483,6 +500,7 @@ class ShellController extends ChangeNotifier {
   }
 
   void _onDownload(DownloadRequest request) {
+    if (!canUseFiles) return;
     if (request.url.startsWith('blob:') || policy.isWebOriginText(request.url)) {
       // 쿠키를 앱으로 꺼내지 않고 웹 화면이 직접 받아 넘기게 한다.
       unawaited(
@@ -501,15 +519,57 @@ class ShellController extends ChangeNotifier {
   }
 
   Future<List<String>> _pickFiles(FilePickRequest request) async {
+    if (!canUseFiles) return const [];
+    final epoch = _epoch;
     try {
-      return await native.pickFiles(request);
+      final picked = await native.pickFiles(request);
+      if (!canUseFiles || epoch != _epoch) return const [];
+      return picked;
     } on Exception {
-      ui.showNotice('파일 선택 창을 열지 못했습니다.');
+      if (canUseFiles && epoch == _epoch) ui.showNotice('파일 선택 창을 열지 못했습니다.');
       return const [];
     }
   }
 
   // ---- 세션 ----
+
+  /// 승인된 회원 문서의 만료 판정만 처리한다. 로그인 주소와 개별 HTTP 오류는 근거가 아니다.
+  void _expire() {
+    if (_disposed || _expired || _phase != ShellPhase.ready) return;
+    _sessionSeen = true;
+    _rebuildPending = false;
+    _paymentUntil = null;
+    _expiryCleanup = _clearExpiredResources();
+    ui.closeWindows();
+  }
+
+  Future<void> _clearExpiredResources() async {
+    await _quietly(_downloads.discardAll);
+    // 쿠키와 웹 저장소는 남겨 만료 안내와 재인증 후 복귀 정보를 유지한다.
+    final failed = await cleaner.switchAccount();
+    if (failed.isNotEmpty && !_disposed && _phase == ShellPhase.ready) {
+      ui.showNotice('이전 작업 자료를 모두 정리하지 못했습니다. 로그인할 때 다시 정리합니다.');
+    }
+  }
+
+  /// 겹친 창에서만 만료를 감지하면 부모의 예전 화면을 노출하지 않는다.
+  void expireFromWindow() {
+    if (_disposed || _phase != ShellPhase.ready) return;
+    if (_expired) {
+      ui.closeWindows();
+      return;
+    }
+    _expire();
+    _phase = ShellPhase.cleaning;
+    notifyListeners();
+    unawaited(_reopenAtLogin());
+  }
+
+  Future<void> _reopenAtLogin() async {
+    await _retire(_engine);
+    await _expiryCleanup;
+    if (!_disposed) await _open(_login);
+  }
 
   void _onSignedIn() {
     final switched = _sessionSeen;
@@ -532,9 +592,11 @@ class ShellController extends ChangeNotifier {
     final old = _engine;
     await _quietly(() async => old?.clearHttpCache());
     await _retire(old);
+    if (_expired) await _expiryCleanup;
     final failed = await cleaner.switchAccount();
     if (_disposed) return;
     if (failed.isNotEmpty) return _cleanupFailed();
+    _expiryCleanup = null;
     await _open(target);
   }
 
@@ -558,10 +620,12 @@ class ShellController extends ChangeNotifier {
       _loginReached = null;
     }
     await _retire(_engine);
+    if (_expired) await _expiryCleanup;
     final failed = await cleaner.signOut();
     if (_disposed) return;
     if (failed.isNotEmpty) return _cleanupFailed();
     _sessionSeen = false;
+    _expiryCleanup = null;
     _rebuildPending = false;
     await _open(target);
   }

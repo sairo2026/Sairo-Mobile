@@ -95,6 +95,37 @@ void main() {
     expect((ok as ShellConfig).webOrigin.toString(), 'https://trial.sairo.agency');
   });
 
+  test('internal profile은 기기 내부 API와 웹 시험 주소를 거부한다', () {
+    for (final url in [
+      'http://localhost:3000',
+      'http://127.0.0.1:3000',
+      'https://localhost:9445',
+    ]) {
+      final web = AppConfig.resolve(
+        flavor: 'internal',
+        release: false,
+        debug: false,
+        webOrigin: url,
+      );
+      expect(problem(web), ConfigProblemKind.webOriginInvalid);
+      final api = AppConfig.resolve(
+        flavor: 'internal',
+        release: false,
+        debug: false,
+        entry: 'native',
+        apiBaseUrl: url,
+      );
+      expect(problem(api), ConfigProblemKind.apiInvalid);
+    }
+    final valid = AppConfig.resolve(
+      flavor: 'internal',
+      release: false,
+      debug: false,
+      webOrigin: trialOrigin,
+    );
+    expect((valid as ShellConfig).channel, AppChannel.test);
+  });
+
   test('같은 기기의 평문 시험 서버는 internal 디버그 빌드에서만 연다', () {
     for (final local in ['http://localhost:3000', 'http://127.0.0.1:3000']) {
       final config = AppConfig.resolve(

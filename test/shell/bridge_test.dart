@@ -24,6 +24,11 @@ void main() {
   };
 
   test('승인된 출처의 최상위 문서가 보낸 메시지만 받는다', () {
+    final expired = message('session.expired');
+    expect(parse(expired), isA<SessionExpired>());
+    expect(parse(expired, main: false), isNull);
+    expect(parse(expired, source: 'https://other.invalid'), isNull);
+    expect(parse(message('session.expired', {'type': 'signed-out'})), isNull);
     final signedOut = message('session', {'type': 'signed-out'});
     expect(parse(signedOut), isA<SessionSignedOut>());
     expect(parse(signedOut, main: false), isNull);

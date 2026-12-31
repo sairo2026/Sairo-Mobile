@@ -4,14 +4,18 @@ import 'dart:convert';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
-import 'package:flutter/foundation.dart' show kReleaseMode;
+import 'package:flutter/foundation.dart' show kDebugMode, kReleaseMode;
 
 import 'api_error.dart';
 import 'write_policy.dart';
 
 /// 서버 주소가 자격 증명을 보내도 되는 주소인지 판정한다. https만 허용하고,
-/// 개발 중(릴리스가 아닐 때)에는 같은 기기·에뮬레이터를 가리키는 호스트의 http만 예외로 둔다.
-bool isAllowedBaseUrl(String baseUrl, {bool release = kReleaseMode}) {
+/// 디버그 빌드에서만 같은 기기·에뮬레이터를 가리키는 호스트의 http를 허용한다.
+bool isAllowedBaseUrl(
+  String baseUrl, {
+  bool release = kReleaseMode,
+  bool debug = kDebugMode,
+}) {
   final uri = Uri.tryParse(baseUrl);
   if (uri == null || !uri.hasAuthority || uri.host.isEmpty) {
     return false;
@@ -20,7 +24,11 @@ bool isAllowedBaseUrl(String baseUrl, {bool release = kReleaseMode}) {
     return true;
   }
   const devHosts = {'localhost', '127.0.0.1', '10.0.2.2'};
-  return uri.scheme == 'http' && !release && devHosts.contains(uri.host);
+  return uri.scheme == 'http' &&
+      kDebugMode &&
+      debug &&
+      !release &&
+      devHosts.contains(uri.host);
 }
 
 class ApiClient {
@@ -31,6 +39,7 @@ class ApiClient {
     IdempotencyKeys? keys,
     Dio? dio,
     bool release = kReleaseMode,
+    bool debug = kDebugMode,
   })  : cookieJar = cookieJar ?? CookieJar(),
         _keys = keys ?? IdempotencyKeys(),
         dio = dio ??
@@ -43,7 +52,11 @@ class ApiClient {
                 headers: const {'Accept': 'application/json'},
               ),
             ) {
-    if (!isAllowedBaseUrl(this.dio.options.baseUrl, release: release)) {
+    if (!isAllowedBaseUrl(
+      this.dio.options.baseUrl,
+      release: release,
+      debug: debug,
+    )) {
       throw ArgumentError.value(
         this.dio.options.baseUrl,
         'baseUrl',

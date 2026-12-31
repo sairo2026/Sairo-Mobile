@@ -81,6 +81,9 @@ const server = createServer(tls, (input, response) => {
     if (ok && input.method === "GET" && path === "/api/subscriptions/launch-promotion") {
       mark("billing-read");
     }
+    if (ok && input.method === "GET" && path === "/api/billing/invoices") {
+      mark("invoice-read");
+    }
     if (path === "/api/offices/current" && input.method === "GET") {
       if (ok && existsSync(join(work, "login-response"))) mark("office-response");
       if (result.statusCode === 401 && existsSync(join(work, "logout-response"))) mark("signed-out");

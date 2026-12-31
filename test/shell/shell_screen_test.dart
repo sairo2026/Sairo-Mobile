@@ -291,6 +291,61 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('확정 만료는 웹 안내를 보존하고 파일과 메뉴를 막은 뒤 로그인하면 새 화면을 연다', (
+    tester,
+  ) async {
+    await open(tester);
+    final old = bench.engine
+      ..arrive('/customers')
+      ..post('ready', {'hasPrincipal': true});
+    await tester.pump();
+    bench.log.clear();
+    old.post('session.expired', {}, 'https://other.invalid');
+    old.post('session.expired', {'extra': true});
+    await tester.pump();
+    expect(bench.log, isEmpty);
+    const request = FilePickRequest(accept: [], multiple: false, capture: false);
+    final pendingSelection = old.events.onPickFiles(request);
+    old.post('session.expired');
+    old.post('session.expired');
+    expect(await pendingSelection, isEmpty);
+    await tester.pumpAndSettle();
+    expect(bench.log, ['push', 'clearFiles']);
+    expect(old.closed, isFalse);
+    expect((await SharedPreferences.getInstance()).get('shell.lastSection'), isNull);
+    final size = old.loaded.length;
+    bench.push.paths.add('/customers');
+    old.post('print');
+    expect(await old.events.onPickFiles(request), isEmpty);
+    expect(old.loaded, hasLength(size));
+    expect(bench.log, isNot(contains('print')));
+
+    old.arrive('/login');
+    old.post('session', {'type': 'signed-in'});
+    old.arrive('/tasks');
+    await tester.pumpAndSettle();
+    expect(old.closed, isTrue);
+    expect(bench.engine.loaded, ['$testOrigin/tasks']);
+    expect(bench.log, isNot(contains('clearWebData')));
+    expect(await bench.engine.events.onPickFiles(request), isNotEmpty);
+  });
+
+  testWidgets('만료를 겹친 창에서만 감지해도 예전 화면을 다시 드러내지 않는다', (tester) async {
+    await open(tester);
+    final first = bench.engine..arrive('/customers');
+    first.post('window.open', {'url': '$testOrigin/terms'});
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('닫기'), findsOneWidget);
+    bench.log.clear();
+    bench.engine.post('session.expired');
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('닫기'), findsNothing);
+    expect(first.closed, isTrue);
+    expect(bench.engine.loaded, ['$testOrigin/login']);
+    expect(bench.log, contains('clearFiles'));
+    expect(bench.log, isNot(contains('clearWebData')));
+  });
+
   group('로그아웃', () {
     testWidgets('이전 화면을 닫고 기기 자료를 모두 지운 뒤 로그인 화면을 새로 연다', (tester) async {
       await open(tester);

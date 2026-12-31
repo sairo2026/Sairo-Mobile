@@ -248,42 +248,91 @@ function (config) {
     return true;
   }
 
-  // 현재 문서가 바로 닫히면 BroadcastChannel의 비동기 수신을 기다릴 수 없다.
-  // 승인된 최상위 문서에서 보낸 회원 로그아웃만 즉시 전달하고 중복 수신은 버린다.
-  if (typeof BroadcastChannel !== 'undefined') {
-    var sessionChannelName = 'sairo-session';
-    var sentLogout = false;
-    function sessionEvent(message) {
-      if (!message || message.scope !== 'member') return;
-      if (message.type === 'signed-out' && !sentLogout) {
-        sentLogout = post('session', { type: 'signed-out' });
-      } else if (message.type === 'signed-in') {
-        post('session', { type: 'signed-in' });
-      }
+  // 현재 문서가 바로 닫히면 다른 문서의 비동기 수신을 기다릴 수 없다.
+  var sessionChannelName = 'sairo-session';
+  var sessionStorageKey = 'sairo:session-change';
+  var sentLogout = false;
+  var localChange = null;
+  function sessionEvent(message) {
+    if (!message || message.scope !== 'member' || sentLogout) return false;
+    if (message.type === 'signed-out') {
+      sentLogout = post('session', { type: 'signed-out' });
+      return sentLogout;
     }
-    var Receiver = window.BroadcastChannel;
-    var listener = new Receiver(sessionChannelName);
-    listener.onmessage = function (event) { sessionEvent(event.data); };
-    // 원래 전송이 성공한 뒤 알린다. 다른 채널과 다른 탭의 처리는 그대로 둔다.
-    window.BroadcastChannel = new Proxy(Receiver, {
-      construct: function (Target, args, NewTarget) {
-        var sender = Reflect.construct(Target, args, NewTarget);
-        if (sender.name !== sessionChannelName) return sender;
-        var publish = sender.postMessage;
-        Object.defineProperty(sender, 'postMessage', {
-          configurable: true,
-          writable: true,
-          value: function (message) {
-            var result = Reflect.apply(publish, this, arguments);
-            if (this === sender && message && message.type === 'signed-out') {
-              try { sessionEvent(message); } catch (_) { /* 비동기 수신이 남아 있다 */ }
+    return message.type === 'signed-in' && post('session', { type: 'signed-in' });
+  }
+  function localSession(type) {
+    if (type !== 'signed-in' && type !== 'signed-out') return false;
+    // 새 웹의 직접 호출과 구 웹 호환 저장소 쓰기는 같은 동기 실행 중 한 번만 전달한다.
+    if (localChange === type) return true;
+    if (!sessionEvent({ scope: 'member', type: type })) return false;
+    localChange = type;
+    Promise.resolve().then(function () { localChange = null; });
+    return true;
+  }
+  function storedSession(value, local) {
+    if (typeof value !== 'string' || !value || value.length > 512) return;
+    var message = JSON.parse(value);
+    if (!message || message.scope !== 'member' || Object.keys(message).length !== 4 ||
+        typeof message.source !== 'string' || !/^[a-zA-Z0-9._-]{1,128}$/.test(message.source) ||
+        !Number.isSafeInteger(message.at) || message.at <= 0) return;
+    if (local) localSession(message.type);
+    else sessionEvent(message);
+  }
+  window.addEventListener('storage', function (event) {
+    if (!event.isTrusted || event.key !== sessionStorageKey) return;
+    try {
+      if (event.storageArea !== window.localStorage || new URL(event.url).origin !== config.origin) return;
+      storedSession(event.newValue, false);
+    } catch (_) { /* 접근할 수 없는 저장소나 잘못된 형식은 무시한다. */ }
+  });
+
+  var receiverReady = false;
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      var Receiver = window.BroadcastChannel;
+      var listener = new Receiver(sessionChannelName);
+      listener.onmessage = function (event) {
+        if (event.isTrusted) sessionEvent(event.data);
+      };
+      receiverReady = true;
+      // 원래 전송이 성공한 뒤 알린다. 다른 채널과 다른 탭의 처리는 그대로 둔다.
+      window.BroadcastChannel = new Proxy(Receiver, {
+        construct: function (Target, args, NewTarget) {
+          var sender = Reflect.construct(Target, args, NewTarget);
+          if (sender.name !== sessionChannelName) return sender;
+          var publish = sender.postMessage;
+          Object.defineProperty(sender, 'postMessage', {
+            configurable: true,
+            writable: true,
+            value: function (message) {
+              var result = Reflect.apply(publish, this, arguments);
+              if (this === sender && message && message.type === 'signed-out') {
+                try { sessionEvent(message); } catch (_) { /* 비동기 수신이 남아 있다 */ }
+              }
+              return result;
             }
-            return result;
+          });
+          return sender;
+        }
+      });
+    } catch (_) { /* 채널 생성이 거부돼도 직접 호출 통로를 제공한다. */ }
+  }
+  if (!receiverReady && window.Storage) {
+    // 저장소 이벤트는 기록한 문서에서 발생하지 않는다. 구 웹이 기록한 이 키만 확인한다.
+    try {
+      var storage = window.localStorage;
+      var put = window.Storage.prototype.setItem;
+      Object.defineProperty(window.Storage.prototype, 'setItem', {
+        value: function (key, value) {
+          var result = Reflect.apply(put, this, arguments);
+          if (this === storage && key === sessionStorageKey) {
+            try { storedSession(value, true); } catch (_) { /* 원래 쓰기 결과를 유지한다. */ }
           }
-        });
-        return sender;
-      }
-    });
+          return result;
+        }
+      });
+    } catch (_) { /* 저장소를 쓸 수 없는 환경은 직접 호출만 사용한다. */ }
   }
 
   Object.defineProperty(window, '__sairoShell', {
@@ -291,6 +340,14 @@ function (config) {
       save: save,
       closeDialog: closeDialog,
       openSettings: function () { return post('settings.open'); },
+      sessionExpired: function () {
+        if (this !== window.__sairoShell || arguments.length !== 0 || sentLogout) return false;
+        return post('session.expired');
+      },
+      sessionChanged: function (type) {
+        if (this !== window.__sairoShell || arguments.length !== 1) return false;
+        return localSession(type);
+      },
     }),
   });
 

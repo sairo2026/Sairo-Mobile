@@ -19,7 +19,7 @@ env:
   NEXT_TELEMETRY_DISABLED: '1'
   FLUTTER_SUPPRESS_ANALYTICS: 'true'
   TEST_WEB_ORIGIN: https://trial.sairo.agency
-  # 앱으로 열어 보는 실제 웹. 공개 저장소 sairo2026/Sairo-FE의 main 커밋을 고정한다.
+  # 격리 시험용 Sairo-FE 커밋을 세 작업에서 동일하게 사용한다.
   WEB_COMMIT: d52f8e206cba40357b0b599871fe3eb154c4323c
 
 jobs:
@@ -211,18 +211,6 @@ jobs:
           test -x build/ios/iphoneos/Runner.app/Runner
           test ! -e build/ios/iphoneos/Runner.app/embedded.mobileprovision
           grep -aq "$TEST_WEB_ORIGIN" build/ios/iphoneos/Runner.app/Frameworks/App.framework/App
-      - name: Start an iPhone simulator
-        run: |
-          python3 - <<'PY'
-          import json, os, subprocess as sp
-          devices = json.loads(sp.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))['devices']
-          version = lambda key: tuple(int(n) for n in key.rsplit('iOS-', 1)[1].split('-'))
-          choices = [(version(key), d['name'], d['udid']) for key, found in devices.items() if '.iOS-' in key for d in found if d['name'].startswith('iPhone')]
-          runtime, name, udid = max(choices)
-          with open(os.environ['GITHUB_ENV'], 'a') as env:
-              print('SIM_UDID=' + udid, file=env)
-          PY
-          xcrun simctl bootstatus "$(tail -1 "$GITHUB_ENV" | cut -d= -f2)" -b > "$RUNNER_TEMP/simulator.log" 2>&1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: sairo2026/Sairo-FE
@@ -238,9 +226,32 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$WEB_COMMIT"
           test "$API_PROXY_TARGET" = http://127.0.0.1:8080
-          npm ci --no-audit --no-fund > "$RUNNER_TEMP/npm-install.log" 2>&1
-          npm run build > "$RUNNER_TEMP/web-build.log" 2>&1
+          if ! npm ci --no-audit --no-fund > "$RUNNER_TEMP/npm-install.log" 2>&1; then
+            echo "Web dependencies unavailable"
+            exit 1
+          fi
+          # Keep the simulator stopped while compiling on the hosted Mac.
+          if ! RAYON_NUM_THREADS=2 NODE_OPTIONS=--max-old-space-size=4096 npm run build > "$RUNNER_TEMP/web-build.log" 2>&1; then
+            echo "Web compilation failed"
+            if grep -Eqi 'heap out of memory|SIGKILL|ENOMEM|killed: 9' "$RUNNER_TEMP/web-build.log"; then echo 'Resource limit'; fi
+            if grep -Eqi 'ENOSPC|no space left' "$RUNNER_TEMP/web-build.log"; then echo 'Storage limit'; fi
+            if grep -Eqi 'missing native binding|cannot find module|failed to load swc' "$RUNNER_TEMP/web-build.log"; then echo 'Dependency missing'; fi
+            if grep -Eqi 'timed out|ETIMEDOUT|EAI_AGAIN|ENOTFOUND' "$RUNNER_TEMP/web-build.log"; then echo 'Timeout or name resolution'; fi
+            exit 1
+          fi
           test -s .next/BUILD_ID
+      - name: Start an iPhone simulator
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess as sp
+          devices = json.loads(sp.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))['devices']
+          version = lambda key: tuple(int(n) for n in key.rsplit('iOS-', 1)[1].split('-'))
+          choices = [(version(key), d['name'], d['udid']) for key, found in devices.items() if '.iOS-' in key for d in found if d['name'].startswith('iPhone')]
+          runtime, name, udid = max(choices)
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              print('SIM_UDID=' + udid, file=env)
+          PY
+          xcrun simctl bootstatus "$(tail -1 "$GITHUB_ENV" | cut -d= -f2)" -b > "$RUNNER_TEMP/simulator.log" 2>&1
       - name: Start the isolated web app and synthetic API
         env:
           DEVICE_KIND: ios

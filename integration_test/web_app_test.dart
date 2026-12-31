@@ -173,14 +173,33 @@ void main() {
     }
   }
 
-  /// 화면에 있는 링크를 누른다. 없으면 웹의 화면 이동을 쓴다.
+  /// 모바일에는 같은 주소의 숨겨진 데스크톱 링크도 있다. 하단 메뉴만 누르고
+  /// 구독 화면으로 갈 때는 사용자가 보는 더보기와 관리 메뉴를 차례로 연다.
   Future<void> goTo(String path) async {
-    final link = 'document.querySelector(\'a[href="$path"]\')';
-    if (await js('!!$link')) {
-      await press(link);
-    } else {
-      await run('window.next.router.push("$path")');
+    String visible(String selector) =>
+        'Array.from(document.querySelectorAll(${jsonEncode(selector)}))'
+        '.find((e)=>e.getClientRects().length&&e.offsetWidth&&e.offsetHeight'
+        '&&getComputedStyle(e).visibility==="visible")';
+
+    const tabs = 'nav[data-mobile-tab-bar="shown"]';
+    const sheet = '[role="dialog"][aria-modal="true"]';
+    const details = '$sheet details';
+    final inMenu = path == '/billing';
+    if (inMenu) {
+      final more = visible('$tabs button[aria-haspopup="dialog"]');
+      await until('하단 더보기', () => js('!!($more)'));
+      await press(more);
+      final summary = visible('$details > summary');
+      await until('관리 메뉴', () => js('!!($summary)'));
+      if (!await js('($summary).parentElement.open')) {
+        await press(summary);
+      }
+      await until('관리 메뉴 펼침', () => js('($summary).parentElement.open'));
     }
+    final menu = inMenu ? '$details nav' : tabs;
+    final link = visible('$menu a[href="$path"]');
+    await until('보이는 업무 메뉴', () => js('!!($link)'));
+    await press(link);
     await settled(path);
   }
 

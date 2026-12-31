@@ -404,6 +404,8 @@ void main() {
   testWidgets('서버 오류와 연결 끊김을 안내하고 다시 시도하면 복구한다', (tester) async {
     await open(tester);
     await onPage(tester, '/home');
+    await run('signIn()');
+    await until(tester, '로그인', () => js('document.title === "signed-in"'));
     site.broken = true;
     await controller().engine!.load(site.origin.replace(path: '/tasks'));
     await until(
@@ -413,8 +415,11 @@ void main() {
     );
     expect(find.text('서버가 응답하지 못했습니다'), findsOneWidget);
     site.broken = false;
+    final requestsBeforeRetry = site.requests.length;
     await tester.tap(find.text('다시 시도'));
     await onPage(tester, '/tasks');
+    expect(site.requests.skip(requestsBeforeRetry), contains('/tasks'));
+    expect(site.lastCookie, contains('session=member-a'));
     expect(controller().failure, isNull);
 
     await site.pause();
@@ -427,8 +432,13 @@ void main() {
     await tester.pump();
     expect(find.text('연결하지 못했습니다'), findsOneWidget);
     await site.resume();
+    final requestsBeforeResume = site.requests.length;
     await tester.tap(find.text('다시 시도'));
     await onPage(tester, '/home');
+    expect(site.requests.skip(requestsBeforeResume), contains('/home'));
+    expect(site.requests.where((path) => path == '/api/sign-in'), hasLength(1));
+    expect(site.lastCookie, contains('session=member-a'));
+    expect(await js('localStorage.getItem("draft") === "a"'), isTrue);
     expect(controller().failure, isNull);
     await close(tester);
   });

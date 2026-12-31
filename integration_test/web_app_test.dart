@@ -11,6 +11,8 @@ import 'package:sairo_mobile/shell/app_environment.dart';
 import 'package:sairo_mobile/shell/shell_controller.dart';
 import 'package:sairo_mobile/shell/shell_screen.dart';
 
+import 'billing_checks.dart';
+
 /// 실제 사이로 웹(Sairo-FE의 고정 커밋)을 앱으로 열어 주요 화면을 확인한다.
 /// 웹과 모의 서버는 CI 러너 안에서만 돈다(tool/web_mock_server.mjs). 합성 계정과 자료만 쓴다.
 const _webOrigin = String.fromEnvironment('WEB_ORIGIN');
@@ -297,24 +299,12 @@ void main() {
     await until('로그인', () => js('!location.pathname.startsWith("/login")'));
   }
 
-  Future<void> verifyBillingAccess() async {
-    await until(
-      '구독 내역과 지원 경로',
-      () => js(
-        '["/billing/invoices","/billing/refunds","/billing/return-guide","/support"]'
-        '.every((h)=>Array.from(document.links).some((a)=>'
-        'a.pathname===h && a.offsetWidth>0 && a.offsetHeight>0))',
-      ),
-    );
-    expect(
-      await js(
-        'Array.from((document.querySelector("main")||document.body)'
-        '.querySelectorAll("a,button")).every((n)=>'
-        '!["/billing/plans","/billing/consent"].includes(n.pathname)'
-        '&&!/카드 등록|구독 구매 동의|결제하기|구독 시작/.test(n.textContent))',
-      ),
-      isTrue,
-    );
+  Future<void> verifyBillingAccess(String route) async {
+    final visible = route == '/billing/card'
+        ? cardDetailsVisible
+        : subscriptionRightsVisible;
+    await until('앱 이용 내역과 지원 경로', () => js(visible));
+    expect(await js(purchaseActionsAbsent), isTrue);
   }
 
   testWidgets('합성 계정으로 로그인해 주요 업무 화면을 쓰고 로그아웃한다', (t) async {
@@ -368,7 +358,7 @@ void main() {
 
     await goTo('/billing');
     await until('구독 상태', () => js('/구독/.test(document.body.innerText)'));
-    await verifyBillingAccess();
+    await verifyBillingAccess('/billing');
     await fitsWidth('billing');
     await shot('09-billing');
 
@@ -390,10 +380,10 @@ void main() {
     await pause(1000);
 
     // 저장해 둔 구매 링크를 열어도 내역과 지원만 제공해야 한다.
-    for (final route in ['/billing/plans', '/billing/consent', '/billing/card/result']) {
+    for (final route in savedBillingRoutes) {
       await controller().engine!.load(Uri.parse('$_webOrigin$route'));
       await settled(route);
-      await verifyBillingAccess();
+      await verifyBillingAccess(route);
     }
     // 매물 사진 파일 선택 창
     await run('window.next.router.push("/properties/new")');

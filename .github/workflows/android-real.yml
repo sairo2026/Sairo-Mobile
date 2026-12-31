@@ -6,6 +6,7 @@ on:
       - '.github/workflows/android-real.yml'
       - '.github/workflows/ci.yml'
       - 'integration_test/android_real_test.dart'
+      - 'integration_test/billing_checks.dart'
       - 'tool/android_real_*'
 
 permissions:
@@ -20,8 +21,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      WEB_COMMIT: 33d4e36ff4cf2339b7900b4bdd72d8d141c0c056
-      LAUNCH_BE_REF: a7c90f5ab75c67d57155e044606d667cc414e855
+      WEB_COMMIT: adcac7660ad6b81d5a9ce954e15e648ae922e342
+      LAUNCH_BE_REF: 13e21103598e6b6afc7177f0f77608e68c8b25fa
       NEXT_PUBLIC_API_MOCKING: disabled
       API_PROXY_TARGET: http://127.0.0.1:8080
       E2E_ROUTINE_OPS_WITHOUT_STEP_UP: '1'

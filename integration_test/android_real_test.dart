@@ -12,6 +12,8 @@ import 'package:sairo_mobile/shell/shell_controller.dart';
 import 'package:sairo_mobile/shell/shell_screen.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'billing_checks.dart';
+
 const _origin = 'https://localhost:9445';
 
 // The disposable owner comes only from the pinned trial on this hosted emulator.
@@ -154,17 +156,22 @@ void main() {
 
     // Compare the authenticated API to the freshly created office. Only a boolean
     // crosses back to the test, never the session or the response contents.
-    await evaluate(
-      'void (async()=>{const get=async(path)=>{'
-      'const r=await fetch(path,{cache:"no-store"});'
-      'if(r.status!==200||r.redirected)throw Error();return await r.json()};'
-      'const current=await get("/api/offices/current");'
-      'const active=await get("/api/subscriptions/launch-promotion");'
-      'window.__verifiedTrial=current.officeId===$office && '
-      'active.application?.issuedTrial?.memberLimit===3 && '
-      'active.application?.canApply===false})()',
-    );
-    await until('active office', () => flag('window.__verifiedTrial===true'));
+    Future<void> verifyOffice() async {
+      await evaluate(
+        'window.__verifiedTrial=false;'
+        'void (async()=>{const get=async(path)=>{'
+        'const r=await fetch(path,{cache:"no-store"});'
+        'if(r.status!==200||r.redirected)throw Error();return await r.json()};'
+        'const current=await get("/api/offices/current");'
+        'const active=await get("/api/subscriptions/launch-promotion");'
+        'window.__verifiedTrial=current.officeId===$office && '
+        'active.application?.issuedTrial?.memberLimit===3 && '
+        'active.application?.canApply===false})()',
+      );
+      await until('active office', () => flag('window.__verifiedTrial===true'));
+    }
+
+    await verifyOffice();
 
     await until(
       'mobile menu',
@@ -177,25 +184,32 @@ void main() {
       await path(target);
     }
 
-    for (final route in ['/billing', '/billing/plans']) {
+    // Recreate the app view while authenticated. The new WebView must recover
+    // its section and confirm the same trial with the server without signing in.
+    await until(
+      'last menu',
+      () async => await shell().lastSection.restorePath() == '/properties',
+    );
+    final previousEngine = shell().engine;
+    await evaluate('window.previousView = true');
+    await shell().onPaused();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpWidget(app.buildApp(config));
+    await until('reopened', () => find.byType(ShellScreen).evaluate().isNotEmpty);
+    await path('/properties');
+    expect(identical(previousEngine, shell().engine), isFalse);
+    expect(await flag('window.previousView !== true'), isTrue);
+    await verifyOffice();
+
+    for (final route in const ['/billing', ...savedBillingRoutes]) {
       await shell().engine!.load(Uri.parse('$_origin$route'));
       await path(route);
-      await until(
-        'member rights',
-        () => flag(
-          '["/billing/invoices","/billing/refunds","/billing/return-guide","/support"]'
-          '.every((h)=>Array.from(document.querySelectorAll("main a"))'
-          '.some((a)=>a.pathname===h && a.offsetWidth>0))',
-        ),
-      );
-      expect(
-        await flag(
-          'Array.from(document.querySelectorAll("main a,main button")).every((n)=>'
-          '!["/billing/card","/billing/plans","/billing/consent"].includes(n.pathname)'
-          '&&!/카드 등록|구독 구매 동의|결제하기|구독 시작/.test(n.textContent))',
-        ),
-        isTrue,
-      );
+      final visible = route == '/billing/card'
+          ? cardDetailsVisible
+          : subscriptionRightsVisible;
+      await until('member rights', () => flag(visible));
+      expect(await flag(purchaseActionsAbsent), isTrue);
     }
 
     await shell().engine!.load(Uri.parse('$_origin/home'));

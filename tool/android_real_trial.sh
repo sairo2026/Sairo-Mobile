@@ -19,6 +19,7 @@ cd "$GITHUB_WORKSPACE/frontend"
 export E2E_JOURNEY_WORLD="$RUNNER_TEMP/android-trial-office.json"
 [[ ! -e "$E2E_JOURNEY_WORLD" ]]
 phase=onboarding
+echo 'Starting isolated onboarding' >&3
 source scripts/launch-trial-real-ci.sh
 [[ -s "$E2E_JOURNEY_WORLD" ]]
 mv "$E2E_JOURNEY_WORLD" "$private_dir/android-office.json"
@@ -30,6 +31,10 @@ phase=ledger
 check_database() {
   [[ "$(sql -c "SELECT
      EXISTS(SELECT FROM flyway_schema_history WHERE version = '146' AND success)
+     AND EXISTS(SELECT FROM flyway_schema_history WHERE version = '147' AND success)
+     AND EXISTS(SELECT FROM flyway_schema_history WHERE version = '148' AND success)
+     AND EXISTS(SELECT FROM pg_index WHERE indexrelid = to_regclass('public.ix_contract_active_office_count')
+                AND indrelid = 'public.contract'::regclass AND indisvalid AND indisready)
      AND NOT EXISTS(SELECT FROM flyway_schema_history WHERE NOT success)
      AND (SELECT count(*) FROM billing_launch_trial_entitlement) = 3
      AND (SELECT count(*) FROM promotion_period WHERE charged_amount = 0) = 3
@@ -71,15 +76,20 @@ done
 grep -qx 'ready' "$private_dir/trial-account.log"
 
 phase=android
+echo 'Starting internal Android journey' >&3
 cd "$GITHUB_WORKSPACE"
 # No server admin settings, database configuration or test mail access in the app process.
 app_result=0
 (
   unset POSTGRES_PASSWORD POSTGRES_USER E2E_FIXTURE_TOKEN E2E_BOOTSTRAP_INVITATION_FILE
   unset E2E_OPERATOR_STATE E2E_JOURNEY_WORLD
-  bash tool/ci_test.sh android-real integration_test/android_real_test.dart \
+  # Bound only this hosted test process, including install and attachment to Flutter.
+  timeout --kill-after=60s 20m bash tool/ci_test.sh android-real integration_test/android_real_test.dart \
     --flavor internal -d emulator-5554
 ) >&3 || app_result=$?
+if (( app_result == 124 || app_result == 137 )); then
+  echo 'Internal Android journey timed out or was terminated' >&3
+fi
 # Only the name of an absent milestone may be printed on failure.
 phase=loopback
 [[ -f "$tls/http-reached" && -f "$tls/https-reached" ]]
@@ -103,8 +113,10 @@ phase=android
 phase=signout
 [[ -f "$tls/logout-response" && -f "$tls/signed-out" ]]
 wait "$account_pid"
+phase=subscription
+[[ -f "$tls/billing-read" && ! -e "$tls/billing-write" ]]
 phase=reconciliation
 curl --fail --silent --max-time 5 "$E2E_API_ORIGIN/actuator/health" | jq -e '.status == "UP"' >/dev/null
 check_database
-echo 'Android WebView and Spring API verified, invoices=0 charge-attempts=0' >&3
+echo 'Android WebView and Spring API verified, invoices=0 charge-attempts=0 billing-writes=0' >&3
 printf '%s %s\n' "$WEB_COMMIT" "$LAUNCH_BE_REF" > "$RUNNER_TEMP/android-real-ok"

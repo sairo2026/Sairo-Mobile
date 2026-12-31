@@ -58,6 +58,10 @@ const server = createServer(tls, (input, response) => {
   }
   if (probe(input, response, "https")) return;
   const path = input.url.split("?")[0];
+  // Record only the presence of a write. The isolated app still receives the API response.
+  if (input.method !== "GET" && /^\/(?:api\/)?(?:billing|subscriptions|payments)(?:\/|$)/.test(path)) {
+    mark("billing-write");
+  }
   const login = input.method === "POST" && path === "/api/auth/login";
   const logout = input.method === "POST" && path === "/api/auth/logout";
   if (login) {
@@ -74,6 +78,9 @@ const server = createServer(tls, (input, response) => {
     const ok = result.statusCode >= 200 && result.statusCode < 300;
     if (login && ok) mark("login-response");
     if (logout && ok) mark("logout-response");
+    if (ok && input.method === "GET" && path === "/api/subscriptions/launch-promotion") {
+      mark("billing-read");
+    }
     if (path === "/api/offices/current" && input.method === "GET") {
       if (ok && existsSync(join(work, "login-response"))) mark("office-response");
       if (result.statusCode === 401 && existsSync(join(work, "logout-response"))) mark("signed-out");

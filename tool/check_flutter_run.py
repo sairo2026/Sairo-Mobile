@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 kind, filename = sys.argv[1:]
-minimum = {"unit": 1, "shell": 12, "android": 3, "ios": 2}[kind]
+minimum = {"unit": 1, "shell": 12, "android": 3, "ios": 2, "android-real": 1}[kind]
 passed = set()
 skipped = set()
 complete = False

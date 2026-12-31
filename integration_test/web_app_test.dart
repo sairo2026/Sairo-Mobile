@@ -288,6 +288,26 @@ void main() {
     await until('로그인', () => js('!location.pathname.startsWith("/login")'));
   }
 
+  Future<void> verifyBillingAccess() async {
+    await until(
+      '구독 내역과 지원 경로',
+      () => js(
+        '["/billing/invoices","/billing/refunds","/billing/return-guide","/support"]'
+        '.every((h)=>Array.from(document.links).some((a)=>'
+        'a.pathname===h && a.offsetWidth>0 && a.offsetHeight>0))',
+      ),
+    );
+    expect(
+      await js(
+        'Array.from((document.querySelector("main")||document.body)'
+        '.querySelectorAll("a,button")).every((n)=>'
+        '!["/billing/plans","/billing/consent"].includes(n.pathname)'
+        '&&!/카드 등록|구독 구매 동의|결제하기|구독 시작/.test(n.textContent))',
+      ),
+      isTrue,
+    );
+  }
+
   testWidgets('합성 계정으로 로그인해 주요 업무 화면을 쓰고 로그아웃한다', (t) async {
     tester = t;
     await device('font', {'scale': '1'});
@@ -339,6 +359,7 @@ void main() {
 
     await goTo('/billing');
     await until('구독 상태', () => js('/구독/.test(document.body.innerText)'));
+    await verifyBillingAccess();
     await fitsWidth('billing');
     await shot('09-billing');
 
@@ -359,6 +380,12 @@ void main() {
     await until('세로 화면', () => js('innerWidth < innerHeight'));
     await pause(1000);
 
+    // 저장해 둔 구매 링크를 열어도 내역과 지원만 제공해야 한다.
+    for (final route in ['/billing/plans', '/billing/consent', '/billing/card/result']) {
+      await controller().engine!.load(Uri.parse('$_webOrigin$route'));
+      await settled(route);
+      await verifyBillingAccess();
+    }
     // 매물 사진 파일 선택 창
     await run('window.next.router.push("/properties/new")');
     await settled('/properties/new');

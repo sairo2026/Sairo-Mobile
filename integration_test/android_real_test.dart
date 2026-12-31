@@ -1,0 +1,180 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:sairo_mobile/main.dart' as app;
+import 'package:sairo_mobile/shell/app_environment.dart';
+import 'package:sairo_mobile/shell/shell_controller.dart';
+import 'package:sairo_mobile/shell/shell_screen.dart';
+
+const _origin = 'http://localhost:3000';
+
+// The disposable owner comes only from the pinned trial on this hosted emulator.
+// No browser cookies, session exports or credentials are built into the APK.
+Future<Map<String, dynamic>> _trialOwner() async {
+  final channel = await Socket.connect(
+    InternetAddress.loopbackIPv4,
+    9321,
+    timeout: const Duration(seconds: 10),
+  );
+  try {
+    channel.write('android-internal\n');
+    await channel.flush();
+    final data = await utf8.decoder.bind(channel).join().timeout(
+      const Duration(seconds: 15),
+    );
+    return jsonDecode(data) as Map<String, dynamic>;
+  } finally {
+    channel.destroy();
+  }
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('Android loads the disposable office through the real web and API', (
+    tester,
+  ) async {
+    expect(Platform.isAndroid, isTrue);
+    expect(appFlavor, 'internal');
+    final config = AppConfig.resolve(
+      flavor: appFlavor,
+      release: false,
+      webOrigin: _origin,
+    );
+    expect(config, isA<ShellConfig>());
+    expect((config as ShellConfig).webOrigin.origin, _origin);
+    await tester.pumpWidget(app.buildApp(config));
+
+    ShellController shell() => tester
+        .state<ShellScreenState>(find.byType(ShellScreen, skipOffstage: false))
+        .controller;
+    Future<void> evaluate(String script) => shell().engine!.evaluate(script);
+    Future<bool> flag(String script) async =>
+        await shell().engine?.evaluateFlag(script) ?? false;
+    Future<void> until(String name, FutureOr<bool> Function() ready) async {
+      final end = DateTime.now().add(const Duration(seconds: 60));
+      while (DateTime.now().isBefore(end)) {
+        await tester.pump(const Duration(milliseconds: 250));
+        try {
+          if (await ready()) return;
+        } on Exception {
+          // A navigation can discard the old JS context.
+        }
+      }
+      fail('Missing trial milestone: $name');
+    }
+
+    Future<void> path(String expected) => until(
+      'document $expected',
+      () => flag(
+        'location.origin === "$_origin" && location.pathname === "$expected"'
+        ' && document.readyState === "complete" && window.__SAIRO_APP__?.shell === 1',
+      ),
+    );
+
+    await until(
+      'WebView',
+      () => find.byType(ShellScreen).evaluate().isNotEmpty,
+    );
+    await path('/login');
+    await until(
+      'email link',
+      () => flag('!!document.querySelector(\'a[href^="/login/email"]\')'),
+    );
+    await evaluate('document.querySelector(\'a[href^="/login/email"]\').click()');
+    await path('/login/email');
+    await until(
+      'sign-in inputs',
+      () => flag(
+        '!!document.querySelector("input[autocomplete=username]")'
+        ' && !!document.querySelector("input[autocomplete=current-password]")',
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    final owner = await _trialOwner();
+    final office = owner['officeId'] as int;
+    expect(office, greaterThan(0));
+    await evaluate(
+      '(function(){if(location.origin!=="$_origin"||location.pathname!=="/login/email")return;'
+      'function put(s,v){const e=document.querySelector(s);'
+      'Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(e,v);'
+      'e.dispatchEvent(new Event("input",{bubbles:true}))}'
+      'put("input[autocomplete=username]",${jsonEncode(owner['email'])});'
+      'put("input[autocomplete=current-password]",${jsonEncode(owner['password'])});'
+      'document.querySelector("form").requestSubmit()})()',
+    );
+    owner.clear();
+    await until(
+      'signed in',
+      () => flag(
+        'location.origin==="$_origin" && ["/home","/billing"].includes(location.pathname)'
+        ' && !!document.querySelector("nav[data-mobile-tab-bar=shown]")',
+      ),
+    );
+
+    // Compare the authenticated API to the freshly created office. Only a boolean
+    // crosses back to the test, never the session or the response contents.
+    await evaluate(
+      'void (async()=>{const get=async(path)=>{'
+      'const r=await fetch(path,{cache:"no-store"});'
+      'if(r.status!==200||r.redirected)throw Error();return await r.json()};'
+      'const current=await get("/api/offices/current");'
+      'const active=await get("/api/subscriptions/launch-promotion");'
+      'window.__verifiedTrial=current.officeId===$office && '
+      'active.application?.issuedTrial?.memberLimit===3 && '
+      'active.application?.canApply===false})()',
+    );
+    await until('active office', () => flag('window.__verifiedTrial===true'));
+
+    for (final target in ['/customers', '/properties']) {
+      final link = 'document.querySelector(\'nav[data-mobile-tab-bar=shown] a[href="$target"]\')';
+      await until('tab $target', () => flag('!!$link?.offsetWidth'));
+      await evaluate('$link.click()');
+      await path(target);
+    }
+
+    for (final route in ['/billing', '/billing/plans']) {
+      await shell().engine!.load(Uri.parse('$_origin$route'));
+      await path(route);
+      await until(
+        'member rights',
+        () => flag(
+          '["/billing/invoices","/billing/refunds","/billing/return-guide","/support"]'
+          '.every((h)=>Array.from(document.querySelectorAll("main a"))'
+          '.some((a)=>a.pathname===h && a.offsetWidth>0))',
+        ),
+      );
+      expect(
+        await flag(
+          'Array.from(document.querySelectorAll("main a,main button")).every((n)=>'
+          '!["/billing/card","/billing/plans","/billing/consent"].includes(n.pathname)'
+          '&&!/카드 등록|구독 구매 동의|결제하기|구독 시작/.test(n.textContent))',
+        ),
+        isTrue,
+      );
+    }
+
+    // Trigger logout in the page and require both WebView disposal and server rejection.
+    final before = shell().epoch;
+    const account = 'Array.from(document.querySelectorAll("button[aria-controls]"))'
+        '.find((b)=>b.innerText.includes("내 계정"))';
+    const logout = 'Array.from(document.querySelectorAll("button"))'
+        '.find((b)=>b.innerText.trim()==="로그아웃")';
+    await until('account menu', () => flag('!!($account)'));
+    await evaluate('$account.click()');
+    await until('logout', () => flag('!!($logout)'));
+    await evaluate('$logout.click()');
+    await until('new engine', () => shell().epoch > before);
+    await path('/login');
+    await evaluate(
+      'void fetch("/api/offices/current",{cache:"no-store"})'
+      '.then((r)=>{window.__signedOut=r.status===401})',
+    );
+    await until('access withdrawn', () => flag('window.__signedOut===true'));
+    expect(await shell().engine!.canGoBack(), isFalse);
+  }, timeout: const Timeout(Duration(minutes: 8)));
+}

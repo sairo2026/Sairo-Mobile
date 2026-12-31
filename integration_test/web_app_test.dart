@@ -295,7 +295,16 @@ void main() {
 
     await until('로그인 화면', () => js('location.pathname === "/login"'));
     await settled('/login');
-    expect(await js('window.__SAIRO_APP__.shell === 1'), isTrue);
+    final platform = Platform.isIOS ? 'ios' : 'android';
+    expect(
+      await js(
+        '(function(){var a=window.__SAIRO_APP__;'
+        'return !!a && Object.isFrozen(a) && a.shell===1 && a.version.length>0'
+        '&& a.platform==="$platform" && navigator.userAgent.endsWith('
+        '"SairoApp/"+a.version+" ("+a.platform+"; shell/1)")})()',
+      ),
+      isTrue,
+    );
     await fitsWidth('login');
     await shot('01-login');
     await signIn();

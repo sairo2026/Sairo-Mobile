@@ -199,6 +199,10 @@ jobs:
           test "$(plist CFBundleIdentifier)" = agency.sairo.sairoMobile
           test "$(plist CFBundleDisplayName)" = 사이로
           test ! -e "$app/embedded.mobileprovision"
+          version=$(awk '/^version: / {print $2}' pubspec.yaml)
+          test -n "$version"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/ios/iphoneos/Runner.app/Info.plist)" = "${version%+*}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/ios/iphoneos/Runner.app/Info.plist)" = "${version#*+}"
           if plist NSAppTransportSecurity >/dev/null 2>&1; then echo 'Release must keep the default transport security'; exit 1; fi
           grep -q 'https://app.sairo.agency' "$app/Frameworks/App.framework/App"
           if test -n "$(find "$app" -iname '*integration_test*' -print -quit)"; then echo 'Release must not contain the test plugin'; exit 1; fi
@@ -210,6 +214,10 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' build/ios/iphoneos/Runner.app/Info.plist)" = agency.sairo.sairoMobile.internal
           test -x build/ios/iphoneos/Runner.app/Runner
           test ! -e build/ios/iphoneos/Runner.app/embedded.mobileprovision
+          version=$(awk '/^version: / {print $2}' pubspec.yaml)
+          test -n "$version"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/ios/iphoneos/Runner.app/Info.plist)" = "${version%+*}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/ios/iphoneos/Runner.app/Info.plist)" = "${version#*+}"
           grep -aq "$TEST_WEB_ORIGIN" build/ios/iphoneos/Runner.app/Frameworks/App.framework/App
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

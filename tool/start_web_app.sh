@@ -5,13 +5,14 @@ mock="$(cd "$(dirname "$0")" && pwd)/web_mock_server.mjs"
 cd "$1"
 cp "$mock" .app-mock.mjs
 nohup node .app-mock.mjs > app-mock.log 2>&1 &
-nohup npm run start -- --hostname 127.0.0.1 --port 3000 > app-web.log 2>&1 &
+NODE_OPTIONS="--require=$(dirname "$mock")/first_document.cjs" \
+  nohup npm run start -- --hostname 127.0.0.1 --port 3000 > app-web.log 2>&1 &
 for _ in $(seq 60); do
-  if grep -q 'mock api ready' app-mock.log && curl -sf -o /dev/null http://localhost:3000/login; then
+  if grep -q 'mock api ready' app-mock.log && curl --max-time 5 -sf -H "Accept: */*" -o /dev/null http://localhost:3000/login; then
     echo 'web app and mock api are ready'
     exit 0
   fi
   sleep 1
 done
-for f in app-mock.log app-web.log; do echo "== $f"; tail -n 50 "$f"; done
+echo "Loopback services did not become ready"
 exit 1

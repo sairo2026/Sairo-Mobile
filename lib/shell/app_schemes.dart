@@ -12,6 +12,7 @@ const storeSchemes = {'market', 'itms-apps', 'itms-appss'};
 
 const kakaoSchemes = {'kakaotalk', 'kakaolink', 'kakaokompassauth'};
 
+/// 결제 앱 차단 회귀 시험에 쓰는 목록. 실행 허용 목록과 분리한다.
 const paymentSchemes = {
   // 토스페이
   'supertoss',
@@ -57,47 +58,7 @@ const paymentSchemes = {
 };
 
 /// Android `intent:` 주소로 열 수 있는 앱. AndroidManifest.xml의 queries와 같아야 한다(시험이 대조한다).
-const appPackages = {
-  'com.kakao.talk',
-  'viva.republica.toss',
-  'com.TouchEn.mVaccine.webs',
-  'com.ahnlab.v3mobileplus',
-  'com.hanaskcard.paycla',
-  'com.hanaskcard.rocomo.potal',
-  'com.hyundaicard.appcard',
-  'com.kakaobank.channel',
-  'com.kbankwith.smartbank',
-  'com.kbcard.cxh.appcard',
-  'com.kbstar.kbbank',
-  'com.kbstar.liivbank',
-  'com.kbstar.reboot',
-  'com.kftc.bankpay.android',
-  'com.lcacApp',
-  'com.lguplus.paynow',
-  'com.lottemembers.android',
-  'com.lumensoft.touchenappfree',
-  'com.mobiletoong.travelwallet',
-  'com.nhn.android.search',
-  'com.nhnent.payapp',
-  'com.samsung.android.spay',
-  'com.samsung.android.spaylite',
-  'com.shcard.smartpay',
-  'com.shinhan.sbanking',
-  'com.shinhan.smartcaremgr',
-  'com.shinhancard.smartshinhan',
-  'com.ssg.serviceapp.android.egiftcertificate',
-  'com.wooribank.smart.npib',
-  'com.wooricard.smartapp',
-  'com.wooricard.wcard',
-  'com.wooricard.wpay',
-  'kr.co.citibank.citimobile',
-  'kr.co.hanamembers.hmscustomer',
-  'kr.co.samsungcard.mpocket',
-  'kr.co.shiftworks.vguardweb',
-  'kvp.jjy.MispAndroid320',
-  'net.ib.android.smcard',
-  'nh.smart.nhallonepay',
-};
+const appPackages = {'com.kakao.talk'};
 
 bool isAllowedAppScheme(String scheme) =>
-    kakaoSchemes.contains(scheme) || paymentSchemes.contains(scheme);
+    kakaoSchemes.contains(scheme);

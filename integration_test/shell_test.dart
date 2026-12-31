@@ -109,7 +109,9 @@ void main() {
       await js(r'/ SairoApp\/[0-9.]+[^ ]* \((android|ios); shell\/1\)$/.test(navigator.userAgent)'),
       isTrue,
     );
-    expect(site.agents.last, contains('SairoApp/'));
+    final platform = Platform.isIOS ? 'ios' : 'android';
+    expect(site.agents.first, contains('SairoApp/'));
+    expect(site.agents.first, endsWith('($platform; shell/1)'));
     // 문서 스크립트보다 먼저 실행돼야 로그아웃 신호를 놓치지 않는다.
     expect(await js('window.sawShellEarly === true'), isTrue);
     await close(tester);
@@ -171,17 +173,18 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('프레임 안에서 카드 앱을 열어도 프레임이 깨지지 않고 앱이 처리한다', (tester) async {
+  testWidgets('하위 프레임에서 카드 앱을 실행하지 않고 원래 화면을 유지한다', (tester) async {
     await open(tester);
     await onPage(tester, '/home');
     await controller().engine!.load(site.origin.replace(path: '/app-frame'));
     await onPage(tester, '/app-frame');
     await until(
       tester,
-      '프레임의 카드 앱 실행',
-      () => opener.opened.contains('supertoss://pay?x=1'),
+      '프레임의 이동 시도',
+      () => js('window.attempted === true'),
     );
     await tester.pump(const Duration(seconds: 1));
+    expect(opener.opened, isEmpty);
     expect(
       await js(
         'document.querySelector("iframe").contentDocument.title === "card"',
@@ -195,32 +198,38 @@ void main() {
   testWidgets('결제 흐름의 다른 출처 화면에는 앱 통로가 없고 돌아오면 허용 목록으로 돌아간다', (
     tester,
   ) async {
-    // 토스와 카드사 대신 예시용 공개 사이트를 쓴다. 결제 정보나 개인정보를 보내지 않는다.
-    const start = 'https://example.com/';
-    const issuer = 'https://www.iana.org/help/example-domains';
+    // 같은 기기의 서로 다른 세 포트에 독립 문서를 띄운다.
+    final gateway = await TestSite.start();
+    addTearDown(gateway.stop);
+    final bank = await TestSite.start();
+    addTearDown(bank.stop);
+    final start = gateway.origin.toString();
+    final issuer = bank.origin.toString();
     await open(
       tester,
-      policy: UrlPolicy(
-        webOrigin: site.origin,
-        testPaymentHosts: const {'example.com'},
-      ),
+      policy: _LocalCheckout(site.origin, gateway.origin, bank.origin),
     );
     await onPage(tester, '/home');
     await controller().engine!.load(site.origin.replace(path: '/billing/card'));
     await onPage(tester, '/billing/card');
     await run('location.href = ${jsonEncode(start)}');
-    await until(tester, '결제창', () => js('location.host === "example.com"'));
+    await until(
+      tester,
+      '결제창',
+      () => js('location.origin === ${jsonEncode(gateway.origin.origin)}'),
+    );
     expect(controller().paymentOpen, isTrue);
     await run('location.href = ${jsonEncode(issuer)}');
     await until(
       tester,
       '카드사 화면',
       () => js(
-        'location.host === "www.iana.org" && document.readyState === "complete"',
+        'location.origin === ${jsonEncode(bank.origin.origin)} && '
+        'document.readyState === "complete"',
       ),
     );
-    expect(controller().externalHost, 'www.iana.org');
-    expect(find.text('www.iana.org'), findsOneWidget);
+    expect(controller().externalHost, bank.origin.host);
+    expect(find.text(bank.origin.host), findsOneWidget);
     expect(
       await js(
         '!window.__sairoShell && !window.__SAIRO_APP__ && '
@@ -243,7 +252,11 @@ void main() {
     expect(controller().paymentOpen, isFalse);
     expect(opener.opened, isEmpty);
     await run('location.href = ${jsonEncode(issuer)}');
-    await until(tester, '기본 브라우저', () => opener.opened.contains(issuer));
+    await until(
+      tester,
+      '기본 브라우저',
+      () => opener.opened.any((url) => Uri.parse(url).origin == bank.origin.origin),
+    );
     expect(await js('location.pathname === "/billing/card"'), isTrue);
     await close(tester);
   });
@@ -381,24 +394,48 @@ void main() {
   });
 
   testWidgets('인증서를 확인할 수 없는 서버는 열지 않는다', (tester) async {
-    // 인증서 검증을 시험하는 공개 사이트. 개인정보를 보내지 않는다.
-    await open(tester, origin: Uri.parse('https://self-signed.badssl.com'));
+    // CI가 실행기 안에서 한 번만 쓰는 신뢰되지 않은 인증서를 준비한다.
+    await open(tester, origin: Uri.parse('https://localhost:9443'));
     await until(
       tester,
       '인증서 안내',
       () => controller().failure != null,
       limit: const Duration(seconds: 60),
     );
-    final failure = controller().failure;
-    if (failure == LoadFailure.offline || failure == LoadFailure.timeout) {
-      markTestSkipped('시험 사이트에 연결하지 못해 인증서 거절을 확인하지 못했습니다.');
-    } else {
-      expect(failure, LoadFailure.insecure);
-      await tester.pump();
-      expect(find.text('안전한 연결을 확인하지 못했습니다'), findsOneWidget);
-    }
+    expect(controller().failure, LoadFailure.insecure);
+    await tester.pump();
+    expect(find.text('안전한 연결을 확인하지 못했습니다'), findsOneWidget);
     await close(tester);
   });
+}
+
+// 실서비스 없이 다른 출처로 넘어갔다 돌아오는 경계만 검사한다.
+// 제품 정책을 바꾸지 않고 이 시험이 바인딩한 두 포트만 허용한다.
+class _LocalCheckout extends UrlPolicy {
+  _LocalCheckout(Uri web, this.gateway, this.issuer) : super(webOrigin: web);
+
+  final Uri gateway;
+  final Uri issuer;
+
+  @override
+  bool isPaymentWindow(Uri uri) =>
+      uri.isScheme('http') && uri.hasAuthority && uri.origin == gateway.origin;
+
+  @override
+  NavVerdict decide(
+    String raw, {
+    bool isMainFrame = true,
+    bool paymentOpen = false,
+  }) {
+    final uri = Uri.tryParse(raw);
+    if (isMainFrame && uri != null && uri.isScheme('http') && uri.hasAuthority) {
+      if (isPaymentWindow(uri)) return NavVerdict.inApp;
+      if (uri.origin == issuer.origin) {
+        return paymentOpen ? NavVerdict.inApp : NavVerdict.external;
+      }
+    }
+    return super.decide(raw, isMainFrame: isMainFrame, paymentOpen: paymentOpen);
+  }
 }
 
 class RecordingOpener implements ExternalOpener {
@@ -487,7 +524,8 @@ class TestSite {
         response.headers.contentType = ContentType.html;
         response.write(
           '<!doctype html><title>card</title><script>'
-          'setTimeout(()=>{location.href="supertoss://pay?x=1"},300)</script>',
+          'setTimeout(()=>{parent.attempted=true;'
+          'location.href="supertoss://pay?x=1"},300)</script>',
         );
       case '/app-frame':
         response.headers.contentType = ContentType.html;
@@ -529,7 +567,12 @@ parent.postMessage({ shell: !!window.__sairoShell, app: !!window.__SAIRO_APP__ }
       '''
 <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>$path</title>
-<script>window.sawShellEarly = !!window.__sairoShell;</script>
+<script>
+  const app = window.__SAIRO_APP__;
+  window.sawShellEarly = !!window.__sairoShell && !!app && Object.isFrozen(app)
+    && app.shell === 1 && navigator.userAgent.endsWith(
+      'SairoApp/' + app.version + ' (' + app.platform + '; shell/1)');
+</script>
 <h1>$path</h1>
 <input id="name">
 <a id="external" href="https://example.com/guide">external</a>

@@ -46,6 +46,12 @@ def verify_apk(flavor, debug=False):
     root = ElementTree.fromstring(manifest.stdout)
     suffix = ".internal" if flavor == "internal" else ""
     check(root.get("package") == package + suffix + (".debug" if debug else ""), "application ID")
+    version = next(line.split()[1] for line in Path("pubspec.yaml").read_text().splitlines()
+                   if line.startswith("version: "))
+    name, code = version.split("+")
+    expected_name = name + ("-internal" if suffix else "") + ("-test" if debug else "")
+    check(root.get(android + "versionName") == expected_name and
+          root.get(android + "versionCode") == code, "version")
     app = root.find("application")
     check(app is not None, "manifest")
     check(app.get(android + "debuggable", "false") == str(debug).lower(), "debuggable")
@@ -53,6 +59,10 @@ def verify_apk(flavor, debug=False):
         check(app.get(android + key) == "false", key)
     if not debug:
         check("RendererProbe" not in app.get(android + "name", ""), "test plugin")
+        visible = {p.get(android + "name") for p in root.findall("queries/package")}
+        check("com.kakao.talk" in visible and
+              not visible.intersection({"viva.republica.toss", "com.kakaobank.channel",
+                                        "kvp.jjy.MispAndroid320"}), "app visibility")
         verified = [f for f in app.iter("intent-filter") if f.get(android + "autoVerify") == "true"]
         check(bool(verified) == (flavor == "production"), "app links")
         hosts = {d.get(android + "host") for f in verified for d in f.iter("data")} - {None}

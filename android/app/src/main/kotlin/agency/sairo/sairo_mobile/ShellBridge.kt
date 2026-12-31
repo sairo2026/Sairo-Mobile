@@ -236,6 +236,13 @@ class ShellBridge(private val activity: Activity, private val engine: FlutterEng
         } catch (_: URISyntaxException) {
             return false
         }
+        // 로그인용 앱만 허용한다. 해석된 패키지와 스킴도 여기서 다시 확인한다.
+        val app = "com.kakao.talk"
+        val scheme = intent.scheme?.lowercase()
+        if (intent.`package` != null && intent.`package` != app) return false
+        if (scheme == null && intent.`package` != app) return false
+        if (scheme != null && scheme !in setOf("kakaotalk", "kakaolink", "kakaokompassauth")) return false
+        intent.setPackage(app)
         intent.component = null
         intent.selector = null
         intent.clipData = null

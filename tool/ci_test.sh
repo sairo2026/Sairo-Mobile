@@ -4,6 +4,18 @@ set -euo pipefail
 kind=$1
 shift
 events="$RUNNER_TEMP/$kind-events.jsonl"
+if [[ "$kind" == shell ]]; then
+  ready="$RUNNER_TEMP/loopback-tls.log"
+  python3 tool/loopback_tls.py > "$ready" 2>&1 &
+  fixture=$!
+  trap 'kill "$fixture" 2>/dev/null || true' EXIT
+  for _ in {1..50}; do
+    if grep -qx ready "$ready"; then break; fi
+    kill -0 "$fixture"
+    sleep 0.2
+  done
+  grep -qx ready "$ready"
+fi
 if ! flutter test --machine "$@" >"$events" 2>&1; then
   # Only static source coordinates are useful in the public job summary.
   python3 - "$events" <<'PY'

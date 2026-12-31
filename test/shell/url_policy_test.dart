@@ -45,12 +45,10 @@ void main() {
     }
   });
 
-  test('카카오 로그인과 토스 결제창만 외부 출처로 앱 안에서 연다', () {
+  test('카카오 로그인은 유지하고 외부 구매창은 차단한다', () {
     for (final url in [
       'https://kauth.kakao.com/oauth/authorize?x=1',
       'https://accounts.kakao.com/login',
-      'https://payment-gateway.tosspayments.com/x',
-      'https://payment-gateway-sandbox.tosspayments.com/x',
     ]) {
       expect(main(url), NavAction.inApp, reason: url);
     }
@@ -66,9 +64,31 @@ void main() {
     }
   });
 
-  test('결제 흐름에서도 이름 있는 공인 https 화면까지만 넓힌다', () {
+  test('PG 주소는 결제 상태, 프레임, 포트와 관계없이 거부한다', () {
+    for (final url in [
+      'https://payment-gateway.tosspayments.com/x',
+      'https://payment-gateway-sandbox.tosspayments.com/x',
+      'https://payment-widget.tosspayments.com:9443/',
+      'https://payment-gateway.tosspayments.com./',
+      'https://dashboard.tosspayments.com/checkout',
+      'intent://pay#Intent;scheme=supertoss;package=com.kakao.talk;end',
+    ]) {
+      expect(main(url), NavAction.block);
+      expect(frame(url), NavAction.block);
+      expect(policy.decide(url, paymentOpen: true).action, NavAction.block);
+    }
+    for (final path in ['/billing', '/billing/invoices/1', '/support', '/exports']) {
+      expect(main('https://app.sairo.agency$path'), NavAction.inApp);
+    }
+  });
+
+  test('합성 결제 흐름에서도 이름 있는 공인 https 화면까지만 넓힌다', () {
+    final simulated = UrlPolicy(
+      webOrigin: policy.webOrigin,
+      testPaymentHosts: const {'gateway.example'},
+    );
     NavAction paying(String url, {bool main = true}) =>
-        policy.decide(url, isMainFrame: main, paymentOpen: true).action;
+        simulated.decide(url, isMainFrame: main, paymentOpen: true).action;
     expect(paying('https://ansimclick.card.co.kr/x'), NavAction.inApp);
     for (final url in [
       'https://ansimclick.card.co.kr:8443/',
@@ -77,7 +97,7 @@ void main() {
       'https://localhost/',
       'https://router.local/',
       'https://api.sairo.agency/',
-      'https://dashboard.tosspayments.com/',
+      'https://dashboard.tosspayments.com/sales-slip',
       'https://play.google.com/store/apps/details?id=x',
     ]) {
       expect(paying(url), NavAction.external, reason: url);
@@ -117,15 +137,15 @@ void main() {
   });
 
   test('하위 프레임은 https만 열고 평문과 파일은 막는다', () {
-    expect(frame('https://payment-widget.tosspayments.com/'), NavAction.inApp);
+    expect(frame('https://payment-widget.tosspayments.com/'), NavAction.block);
     expect(frame('about:srcdoc'), NavAction.inApp);
     expect(frame('blob:https://app.sairo.agency/x'), NavAction.inApp);
     expect(frame('http://example.com/'), NavAction.block);
     expect(frame('file:///etc/hosts'), NavAction.block);
-    expect(frame('supertoss://pay'), NavAction.openApp);
+    expect(frame('supertoss://pay'), NavAction.block);
   });
 
-  test('전화·문자·메일·스토어·결제 앱은 목록에 있을 때만 연다', () {
+  test('전화·문자·메일·스토어와 로그인 앱은 유지하고 결제 앱은 막는다', () {
     for (final url in [
       'tel:0212345678',
       'sms:01000000000',
@@ -133,24 +153,28 @@ void main() {
       'market://details?id=com.kakao.talk',
       'itms-apps://apps.apple.com/app/id1',
       'kakaotalk://inappbrowser',
+    ]) {
+      expect(main(url), NavAction.openApp, reason: url);
+    }
+    for (final url in [
       'supertoss://pay',
       'ispmobile://x',
       'com.wooricard.wcard://x',
       'mpocket.online.ansimclick://x',
       'shinhan-sr-ansimclick://x',
     ]) {
-      expect(main(url), NavAction.openApp, reason: url);
+      expect(main(url), NavAction.block, reason: url);
     }
   });
 
   group('intent 주소', () {
     test('허용한 패키지만 열고 대체 주소를 함께 읽는다', () {
       final verdict = policy.decide(
-        'intent://pay?x=1#Intent;scheme=ispmobile;package=kvp.jjy.MispAndroid320;'
+        'intent://auth?x=1#Intent;scheme=kakaotalk;package=com.kakao.talk;'
         'S.browser_fallback_url=https%3A%2F%2Fexample.com%2Fa;end',
       );
       expect(verdict.action, NavAction.openApp);
-      expect(verdict.intent!.package, 'kvp.jjy.MispAndroid320');
+      expect(verdict.intent!.package, 'com.kakao.talk');
       expect(verdict.intent!.fallback, 'https://example.com/a');
     });
 
@@ -167,7 +191,7 @@ void main() {
     test('패키지가 없으면 스킴으로 판정한다', () {
       expect(
         main('intent://x#Intent;scheme=supertoss;end'),
-        NavAction.openApp,
+        NavAction.block,
       );
       expect(main('intent://x#Intent;scheme=https;end'), NavAction.block);
       expect(main('intent://x#Intent;scheme=file;end'), NavAction.block);

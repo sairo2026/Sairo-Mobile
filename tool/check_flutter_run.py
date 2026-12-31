@@ -36,7 +36,12 @@ print(f"{kind} passed={len(passed)}, skipped={len(skipped)}")
 # These synthetic screenshots stay on the one-use runner. Count only complete
 # PNGs captured for the expected milestones, without printing or exporting them.
 if kind in ("android", "ios"):
-    directory = Path(os.environ["RUNNER_TEMP"]) / "device-shots"
+    temp = Path(os.environ["RUNNER_TEMP"])
+    verdict = temp / "first-document"
+    if not verdict.is_file() or verdict.read_text() != "pass":
+        raise SystemExit(f"Missing or invalid {kind} first document marker")
+    print(f"{kind} first document verified")
+    directory = temp / "device-shots"
     screens = {
         "01-login", "02-home", "03-customers", "04-customer-detail",
         "05-properties", "06-property-detail", "07-coordinations",

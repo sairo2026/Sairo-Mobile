@@ -140,7 +140,14 @@ void main() {
   });
 
   group('결제 흐름', () {
-    const toss = 'https://payment-gateway.tosspayments.com/start';
+    const toss = 'https://gateway.example/start';
+    UrlPolicy simulated() => UrlPolicy(
+      webOrigin: Uri.parse(testOrigin),
+      testPaymentHosts: const {'gateway.example'},
+    );
+    setUp(() {
+      bench = ShellBench(policy: simulated());
+    });
     const issuer = 'https://pay.card.example.com/auth';
 
     Future<bool> go(String url, {bool main = true}) async =>
@@ -221,7 +228,7 @@ void main() {
     testWidgets('제한 시간이 지나면 처음 허용 목록으로 돌아간다', (tester) async {
       var now = DateTime(2027);
       final controller = ShellController(
-        policy: UrlPolicy(webOrigin: Uri.parse(testOrigin)),
+        policy: simulated(),
         createEngine: bench.services.createEngine,
         native: bench.native,
         opener: bench.opener,
@@ -404,19 +411,41 @@ void main() {
     expect(bench.log, contains('clearWebData'));
   });
 
+  testWidgets('구독 조회 중에도 새 창과 프레임으로 결제창이나 카드 앱을 열지 않는다', (
+    tester,
+  ) async {
+    await open(tester);
+    bench.engine.arrive('/billing');
+    final engine = bench.engine;
+    for (final target in [
+      'https://payment-gateway.tosspayments.com/start',
+      'supertoss://pay',
+      'intent://pay#Intent;scheme=supertoss;package=viva.republica.toss;end',
+    ]) {
+      expect(await engine.events.onNavigation(target, isMainFrame: true), isFalse);
+      expect(await engine.events.onNavigation(target, isMainFrame: false), isFalse);
+      engine.post('window.open', {'url': target});
+    }
+    await tester.pump();
+    expect(bench.native.intents, isEmpty);
+    expect(bench.opener.opened, isEmpty);
+    expect(bench.engines, hasLength(1));
+    expect(engine.loaded, ['$testOrigin/home']);
+  });
+
   group('설치되지 않은 앱', () {
-    const toss =
-        'intent://pay#Intent;scheme=supertoss;package=viva.republica.toss;end';
+    const login =
+        'intent://login#Intent;scheme=kakaotalk;package=com.kakao.talk;end';
 
     testWidgets('스토어로 안내한다', (tester) async {
       await open(tester);
       bench.native.intentResult = OpenAppResult.notInstalled;
-      await bench.engine.events.onNavigation(toss, isMainFrame: true);
+      await bench.engine.events.onNavigation(login, isMainFrame: true);
       await tester.pumpAndSettle();
       expect(find.text('앱을 열 수 없습니다'), findsOneWidget);
       await tester.tap(find.text('스토어 열기'));
       await tester.pumpAndSettle();
-      expect(bench.opener.opened, ['market://details?id=viva.republica.toss']);
+      expect(bench.opener.opened, ['market://details?id=com.kakao.talk']);
     });
 
     testWidgets('대체 주소도 같은 규칙으로 판정한다', (tester) async {
@@ -443,9 +472,9 @@ void main() {
 
     testWidgets('설치되어 있으면 바로 연다', (tester) async {
       await open(tester);
-      await bench.engine.events.onNavigation(toss, isMainFrame: true);
+      await bench.engine.events.onNavigation(login, isMainFrame: true);
       await tester.pump();
-      expect(bench.native.intents, [toss]);
+      expect(bench.native.intents, [login]);
       expect(find.text('앱을 열 수 없습니다'), findsNothing);
     });
   });

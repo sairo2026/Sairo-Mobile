@@ -38,19 +38,23 @@ class UrlPolicy {
   @visibleForTesting
   final Set<String> testPaymentHosts;
 
-  /// 로그인과 카드 등록 때문에 앱 안에서 열어야 하는 외부 화면.
+  /// 계정 로그인 때문에 앱 안에서 열어야 하는 외부 화면.
   /// 이 출처에는 앱 기능 통로(브리지)가 연결되지 않는다.
   static const inAppHosts = {'kauth.kakao.com', 'accounts.kakao.com'};
   static const _tossDomain = 'tosspayments.com';
 
-  /// 토스의 안내·관리 사이트는 결제창이 아니므로 기본 브라우저로 연다.
-  static const _tossExternalHosts = {
-    'tosspayments.com',
-    'www.tosspayments.com',
-    'docs.tosspayments.com',
-    'dashboard.tosspayments.com',
-    'developers.tosspayments.com',
-  };
+  // 결제창을 브라우저로 넘기지도 않는다. 영수증 조회는 기존 외부 경로로 연다.
+  static NavVerdict? _processor(Uri uri, bool isMainFrame) {
+    final host = uri.host.replaceFirst(RegExp(r'\.+$'), '');
+    if (host != _tossDomain && !host.endsWith('.$_tossDomain')) return null;
+    if (isMainFrame &&
+        _isPlainHttps(uri) &&
+        host == 'dashboard.tosspayments.com' &&
+        (uri.path == '/sales-slip' || uri.path.startsWith('/sales-slip/'))) {
+      return NavVerdict.external;
+    }
+    return NavVerdict.block;
+  }
 
   static const _maxLength = 16384;
 
@@ -70,13 +74,11 @@ class UrlPolicy {
   static bool _isPlainHttps(Uri uri) =>
       uri.isScheme('https') && uri.port == 443 && uri.userInfo.isEmpty;
 
-  /// 결제창 주소. 여기서부터 웹으로 돌아올 때까지가 결제 흐름이다.
-  bool isPaymentWindow(Uri uri) {
-    if (!_isPlainHttps(uri)) return false;
-    final host = uri.host;
-    return testPaymentHosts.contains(host) ||
-        (host.endsWith('.$_tossDomain') && !_tossExternalHosts.contains(host));
-  }
+  /// 실제 결제창은 열지 않는다. 테스트에서만 예약된 예시 주소를 쓰도록 제한한다.
+  bool isPaymentWindow(Uri uri) =>
+      _isPlainHttps(uri) &&
+      uri.host.endsWith('.example') &&
+      testPaymentHosts.contains(uri.host);
 
   bool _isInAppPartner(Uri uri) =>
       (_isPlainHttps(uri) && inAppHosts.contains(uri.host)) ||
@@ -96,7 +98,8 @@ class UrlPolicy {
         !host.endsWith('.localhost') &&
         host != 'sairo.agency' &&
         !host.endsWith('.sairo.agency') &&
-        !_tossExternalHosts.contains(host) &&
+        host != _tossDomain &&
+        !host.endsWith('.$_tossDomain') &&
         !_storeHosts.contains(host);
   }
 
@@ -124,9 +127,13 @@ class UrlPolicy {
       if (isWebOrigin(uri)) return NavVerdict.inApp;
       // 내부 디버그의 동일 원점을 제외한 평문 링크는 시스템 브라우저로도 넘기지 않는다.
       if (scheme == 'http') return NavVerdict.block;
+      final processor = _processor(uri, isMainFrame);
+      if (processor != null) return processor;
       if (!isMainFrame) return NavVerdict.inApp;
       if (_isInAppPartner(uri)) return NavVerdict.inApp;
-      if (paymentOpen && _canContinuePayment(uri)) return NavVerdict.inApp;
+      if (testPaymentHosts.isNotEmpty && paymentOpen && _canContinuePayment(uri)) {
+        return NavVerdict.inApp;
+      }
       return NavVerdict.external;
     }
 
@@ -138,9 +145,12 @@ class UrlPolicy {
       final intent = IntentUri.tryParse(raw);
       if (intent == null) return NavVerdict.block;
       final package = intent.package;
-      final allowed = package != null
-          ? appPackages.contains(package)
-          : intent.scheme != null && isAllowedAppScheme(intent.scheme!);
+      final targetScheme = intent.scheme;
+      final allowed =
+          (package == null || appPackages.contains(package)) &&
+          (targetScheme == null
+              ? package != null
+              : isAllowedAppScheme(targetScheme));
       return allowed
           ? NavVerdict(NavAction.openApp, intent: intent)
           : NavVerdict.block;

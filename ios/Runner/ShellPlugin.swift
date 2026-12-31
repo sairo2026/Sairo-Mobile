@@ -223,8 +223,17 @@ private final class AttachedView: NSObject, WKScriptMessageHandler {
   }
 
   func detach() {
-    webView?.configuration.userContentController.removeScriptMessageHandler(forName: bridgeName)
-    webView?.configuration.userContentController.removeAllUserScripts()
+    guard let webView = webView else { return }
+    // Stop the retired document before clearing website data. Starting another
+    // navigation here races the page's own redirect and the new WKWebView.
+    let content = webView.configuration.userContentController
+    content.removeScriptMessageHandler(forName: bridgeName)
+    content.removeAllUserScripts()
+    webView.stopLoading()
+    if let responses, webView.navigationDelegate === responses {
+      webView.navigationDelegate = nil
+    }
+    responses = nil
   }
 
   func userContentController(

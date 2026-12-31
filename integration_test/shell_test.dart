@@ -16,11 +16,36 @@ import 'package:sairo_mobile/shell/shell_screen.dart';
 import 'package:sairo_mobile/shell/url_policy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 실제 네이티브 처리가 끝난 뒤에만 횟수를 기록한다. 실패는 그대로 전달한다.
+class _ObservedNative extends MethodChannelShellNative {
+  int detachments = 0;
+  int websiteCleanups = 0;
+  int fileCleanups = 0;
+
+  @override
+  Future<void> detach(int viewId) async {
+    await super.detach(viewId);
+    detachments++;
+  }
+
+  @override
+  Future<void> clearWebData() async {
+    await super.clearWebData();
+    websiteCleanups++;
+  }
+
+  @override
+  Future<void> clearTemporaryFiles() async {
+    await super.clearTemporaryFiles();
+    fileCleanups++;
+  }
+}
+
 /// 실제 Android WebView·iOS WKWebView로 확인한다. 같은 기기 안의 시험 서버만 쓰고 사이로 서버에는 연결하지 않는다.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  final native = MethodChannelShellNative();
+  final native = _ObservedNative();
   late TestSite site;
   late RecordingOpener opener;
   late List<({String name, List<int> bytes})> files;
@@ -31,7 +56,7 @@ void main() {
     opener = RecordingOpener();
     files = [];
     screen = GlobalKey();
-    (await SharedPreferences.getInstance()).clear();
+    await (await SharedPreferences.getInstance()).clear();
     await native.clearWebData();
   });
   tearDown(() => site.stop());
@@ -350,6 +375,9 @@ void main() {
     expect(await js('localStorage.getItem("draft") === "a"'), isTrue);
 
     final epoch = controller().epoch;
+    final detachments = native.detachments;
+    final websiteCleanups = native.websiteCleanups;
+    final fileCleanups = native.fileCleanups;
     await run('signOut()');
     await until(
       tester,
@@ -357,14 +385,14 @@ void main() {
       () => controller().phase != ShellPhase.ready || controller().epoch != epoch,
     );
     await until(tester, '이전 화면 폐기', () => controller().epoch != epoch);
-    await until(
-      tester,
-      '정리 뒤 로그인 화면',
-      () =>
-          controller().epoch != epoch &&
-          controller().phase == ShellPhase.ready &&
-          controller().engine != null,
-    );
+    await until(tester, '앱 통로 해제', () => native.detachments > detachments);
+    await until(tester, '웹 데이터 정리', () => native.websiteCleanups > websiteCleanups);
+    await until(tester, '임시 파일 정리', () => native.fileCleanups > fileCleanups);
+    expect(controller().phase, isNot(ShellPhase.cleanupFailed));
+    await until(tester, '새 엔진 생성 시작', () => controller().epoch >= epoch + 2);
+    await until(tester, '새 엔진 초기화', () => controller().phase == ShellPhase.ready);
+    expect(controller().engine, isNotNull);
+    expect(controller().failure, isNull);
     await onPage(tester, '/login');
     expect(site.lastCookie, isNot(contains('session=')));
     expect(await js('localStorage.length === 0'), isTrue);

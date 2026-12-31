@@ -58,8 +58,14 @@ void main() {
   }
 
   Future<bool> js(String script) async =>
-      await controller().engine?.evaluateFlag(script) ?? false;
-  Future<void> run(String script) => controller().engine!.evaluate(script);
+      await controller().engine?.evaluateFlag(script).timeout(
+        const Duration(seconds: 8),
+      ) ??
+      false;
+  Future<void> run(String script) => controller()
+      .engine!
+      .evaluate(script)
+      .timeout(const Duration(seconds: 15));
   Future<void> onPage(WidgetTester tester, String path) => until(
     tester,
     '$path 화면',

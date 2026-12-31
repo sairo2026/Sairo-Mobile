@@ -27,21 +27,29 @@ void main() {
       .controller;
 
   Future<bool> js(String script) async =>
-      await controller().engine?.evaluateFlag(script) ?? false;
-  Future<void> run(String script) => controller().engine!.evaluate(script);
+      await controller().engine?.evaluateFlag(script).timeout(
+        const Duration(seconds: 8),
+      ) ??
+      false;
+  Future<void> run(String script) => controller()
+      .engine!
+      .evaluate(script)
+      .timeout(const Duration(seconds: 15));
 
   Future<String> device(String action, [Map<String, String>? query]) async {
-    final client = HttpClient();
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
     try {
-      final request = await client.getUrl(
-        _device.replace(path: '/device/$action', queryParameters: query),
+      final request = await client
+          .getUrl(_device.replace(path: '/device/$action', queryParameters: query))
+          .timeout(const Duration(seconds: 15));
+      final response = await request.close().timeout(const Duration(seconds: 40));
+      final body = await utf8.decodeStream(response).timeout(
+        const Duration(seconds: 15),
       );
-      final response = await request.close();
-      final body = await utf8.decodeStream(response);
-      if (response.statusCode != 200) fail('device/$action: $body');
+      if (response.statusCode != 200) fail('device/$action failed');
       return body;
     } finally {
-      client.close();
+      client.close(force: true);
     }
   }
 

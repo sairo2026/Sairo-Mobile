@@ -16,7 +16,13 @@ if [[ "$kind" == shell ]]; then
   done
   grep -qx ready "$ready"
 fi
-if ! flutter test --machine "$@" >"$events" 2>&1; then
+exit_code=0
+if [[ "${RUNNER_OS:-}" == macOS && ("$kind" == shell || "$kind" == ios) ]]; then
+  python3 tool/ios_test_run.py "$kind" "$@" || exit_code=$?
+else
+  flutter test --machine "$@" >"$events" 2>&1 || exit_code=$?
+fi
+if ((exit_code != 0)); then
   # Only static source coordinates are useful in the public job summary.
   python3 - "$events" <<'PY'
 import re, sys
@@ -27,6 +33,6 @@ with Path(sys.argv[1]).open(encoding="utf-8", errors="replace") as lines:
         locations.update(re.findall(r'\b(?:shell_test|web_app_test|android_real_test)\.dart:\d{1,5}', line))
 print("Test failed", *sorted(locations)[:8])
 PY
-  exit 1
+  exit "$exit_code"
 fi
 python3 tool/check_flutter_run.py "$kind" "$events"

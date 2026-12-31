@@ -43,7 +43,9 @@ jobs:
       - name: Analyze Flutter code
         run: flutter analyze > "$RUNNER_TEMP/analyze.log" 2>&1
       - name: Run unit and widget tests
-        run: bash tool/ci_test.sh unit
+        run: |
+          node tool/check_shell_session.cjs
+          bash tool/ci_test.sh unit
       - name: Compile Android debug APK with the previous native screens
         run: |
           test "$TEST_WEB_ORIGIN" = https://trial.sairo.agency
@@ -256,8 +258,10 @@ jobs:
           version = lambda key: tuple(int(n) for n in key.rsplit('iOS-', 1)[1].split('-'))
           choices = [(version(key), d['name'], d['udid']) for key, found in devices.items() if '.iOS-' in key for d in found if d['name'].startswith('iPhone')]
           runtime, name, udid = max(choices)
+          shell_udid = max(device for device in choices if device[0] == runtime and device[2] != udid)[2]
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               print('SIM_UDID=' + udid, file=env)
+              print('SHELL_UDID=' + shell_udid, file=env)
           PY
           xcrun simctl bootstatus "$(tail -1 "$GITHUB_ENV" | cut -d= -f2)" -b > "$RUNNER_TEMP/simulator.log" 2>&1
       - name: Start the isolated web app and synthetic API
@@ -270,8 +274,12 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true' ios/Runner/Info.plist
           failed=0
           echo "Starting iOS shell checks"
-          bash tool/ci_test.sh shell integration_test/shell_test.dart --flavor internal -d "$SIM_UDID" || failed=$?
+          test "$SHELL_UDID" != "$SIM_UDID"
+          SIM_UDID="$SHELL_UDID" bash tool/ci_test.sh shell integration_test/shell_test.dart --flavor internal -d "$SHELL_UDID" || failed=$?
           if [[ "$failed" == 124 ]]; then exit "$failed"; fi
+          # Only the simulator started for this one-use shell test is stopped.
+          xcrun simctl shutdown "$SHELL_UDID" > "$RUNNER_TEMP/shell-shutdown.log" 2>&1
+          xcrun simctl bootstatus "$SIM_UDID" -b > "$RUNNER_TEMP/web-simulator.log" 2>&1
           echo "Starting iOS web checks"
           bash tool/ci_test.sh ios integration_test/web_app_test.dart --flavor internal -d "$SIM_UDID" --dart-define=WEB_ORIGIN=http://localhost:3000 || failed=$?
           exit "$failed"

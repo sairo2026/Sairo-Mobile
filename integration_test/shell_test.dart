@@ -353,6 +353,12 @@ void main() {
     await run('signOut()');
     await until(
       tester,
+      '로그아웃 알림 수신',
+      () => controller().phase != ShellPhase.ready || controller().epoch != epoch,
+    );
+    await until(tester, '이전 화면 폐기', () => controller().epoch != epoch);
+    await until(
+      tester,
       '정리 뒤 로그인 화면',
       () =>
           controller().epoch != epoch &&

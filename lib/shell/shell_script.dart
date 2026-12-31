@@ -248,12 +248,42 @@ function (config) {
     return true;
   }
 
-  // 웹이 다른 탭에 알리는 로그인·로그아웃 신호를 같이 듣는다. 계정 정보는 들어 있지 않다.
+  // 현재 문서가 바로 닫히면 BroadcastChannel의 비동기 수신을 기다릴 수 없다.
+  // 승인된 최상위 문서에서 보낸 회원 로그아웃만 즉시 전달하고 중복 수신은 버린다.
   if (typeof BroadcastChannel !== 'undefined') {
-    new BroadcastChannel('sairo-session').onmessage = function (event) {
-      var type = event.data && event.data.type;
-      if (type === 'signed-in' || type === 'signed-out') post('session', { type: type });
-    };
+    var sessionChannelName = 'sairo-session';
+    var sentLogout = false;
+    function sessionEvent(message) {
+      if (!message || message.scope !== 'member') return;
+      if (message.type === 'signed-out' && !sentLogout) {
+        sentLogout = post('session', { type: 'signed-out' });
+      } else if (message.type === 'signed-in') {
+        post('session', { type: 'signed-in' });
+      }
+    }
+    var Receiver = window.BroadcastChannel;
+    var listener = new Receiver(sessionChannelName);
+    listener.onmessage = function (event) { sessionEvent(event.data); };
+    // 원래 전송이 성공한 뒤 알린다. 다른 채널과 다른 탭의 처리는 그대로 둔다.
+    window.BroadcastChannel = new Proxy(Receiver, {
+      construct: function (Target, args, NewTarget) {
+        var sender = Reflect.construct(Target, args, NewTarget);
+        if (sender.name !== sessionChannelName) return sender;
+        var publish = sender.postMessage;
+        Object.defineProperty(sender, 'postMessage', {
+          configurable: true,
+          writable: true,
+          value: function (message) {
+            var result = Reflect.apply(publish, this, arguments);
+            if (this === sender && message && message.type === 'signed-out') {
+              try { sessionEvent(message); } catch (_) { /* 비동기 수신이 남아 있다 */ }
+            }
+            return result;
+          }
+        });
+        return sender;
+      }
+    });
   }
 
   Object.defineProperty(window, '__sairoShell', {

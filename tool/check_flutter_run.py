@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 kind, filename = sys.argv[1:]
-minimum = {"unit": 1, "shell": 12, "android": 3, "ios": 2, "android-real": 1}[kind]
+minimum = {"unit": 1, "shell": 12, "android": 3, "ios": 3, "android-real": 1}[kind]
 passed = set()
 skipped = set()
 complete = False
@@ -28,8 +28,7 @@ with Path(filename).open(encoding="utf-8", errors="replace") as stream:
             raise SystemExit("Failed test")
         (skipped if event.get("skipped") else passed).add(event["testID"])
 
-# The renderer termination probe runs only on Android.
-if not complete or len(passed) < minimum or len(skipped) > (1 if kind == "ios" else 0):
+if not complete or len(passed) < minimum or skipped:
     raise SystemExit(f"Incomplete {kind} run (passed={len(passed)}, skipped={len(skipped)})")
 print(f"{kind} passed={len(passed)}, skipped={len(skipped)}")
 
@@ -52,6 +51,8 @@ if kind in ("android", "ios"):
     }
     if kind == "android":
         screens.add("13-after-process-kill")
+    else:
+        screens.add("13-after-view-reopen")
     for label in screens:
         frame = directory / f"{kind}-{label}.png"
         if not frame.is_file() or frame.stat().st_size < 60:

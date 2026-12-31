@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sairo_mobile/main.dart' as app;
@@ -458,7 +459,9 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 12)));
 
   testWidgets(
-    'Android 웹 화면 프로세스가 꺼져도 앱은 살아 있고 보던 화면을 다시 연다',
+    Platform.isAndroid
+        ? 'Android 웹 화면 프로세스가 꺼져도 앱은 살아 있고 보던 화면을 다시 연다'
+        : 'iOS에서 앱 화면을 다시 만들면 로그인과 마지막 메뉴를 복원한다',
     (t) async {
       tester = t;
       await start();
@@ -466,6 +469,21 @@ void main() {
       await goTo('/properties');
       final epoch = controller().epoch;
       final previous = controller().engine;
+      if (Platform.isIOS) {
+        // WKWebView를 새로 만든다. 실제 기기의 프로세스 강제 종료와는 구분한다.
+        await run('window.previousView = true');
+        await controller().onPaused();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await pause();
+        await start();
+        await settled('/properties');
+        expect(identical(controller().engine, previous), isFalse);
+        expect(await js('window.previousView !== true'), isTrue);
+        expect(controller().failure, isNull);
+        await shot('13-after-view-reopen');
+        return;
+      }
+      expect(Platform.isAndroid, isTrue);
       const probe = MethodChannel('agency.sairo.shell.test');
       expect(await probe.invokeMethod<bool>('terminateLocalRenderer'), isTrue);
       await until(
@@ -479,7 +497,6 @@ void main() {
       expect(controller().failure, isNull);
       await shot('13-after-process-kill');
     },
-    skip: !Platform.isAndroid,
     timeout: const Timeout(Duration(minutes: 5)),
   );
 

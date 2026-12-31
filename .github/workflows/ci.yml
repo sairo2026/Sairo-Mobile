@@ -45,6 +45,7 @@ jobs:
       - name: Run unit and widget tests
         run: |
           node tool/check_shell_session.cjs
+          node tool/check_billing_checks.cjs
           bash tool/ci_test.sh unit
       - name: Compile Android debug APK with the previous native screens
         run: |

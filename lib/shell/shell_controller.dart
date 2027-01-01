@@ -448,8 +448,16 @@ class ShellController extends ChangeNotifier {
   void _navigateFromOutside(Uri target) {
     if (_phase != ShellPhase.ready) return;
     ui.closeWindows();
+    final failed = _failure != null;
+    if (_engine == null && !failed) {
+      // 웹 화면을 새로 만드는 중이다. 다 만들면 이 주소를 연다.
+      _afterCleanup = target;
+      return;
+    }
     _failure = null;
-    unawaited(_load(target));
+    notifyListeners();
+    // 웹 화면을 만들지 못한 안내에서 누른 링크는 다시 시도할 때처럼 처음부터 새로 만든다.
+    unawaited(_engine == null ? _open(target) : _load(target));
   }
 
   Future<void> onPaused() async {

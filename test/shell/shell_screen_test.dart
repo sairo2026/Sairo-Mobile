@@ -269,6 +269,45 @@ void main() {
     expect(bench.engine.loaded, ['$testOrigin/home']);
   });
 
+  testWidgets('웹 화면을 만들지 못한 안내에서 링크를 누르면 새로 만들고 또 실패하면 다시 안내한다', (
+    tester,
+  ) async {
+    const notice = '웹 구성 요소를 업데이트해 주세요';
+    Future<void> link() async {
+      bench.native.linkEvents.add('$testOrigin/signup/verify-email');
+      await tester.pump();
+      await tester.pump();
+    }
+
+    bench.createError = const UnsupportedWebView();
+    await open(tester);
+    await link();
+    expect(find.text(notice), findsOneWidget);
+    expect(find.text('다시 시도'), findsOneWidget);
+    bench.createError = null;
+    await link();
+    expect(find.text(notice), findsNothing);
+    expect(bench.engines, hasLength(1));
+    expect(bench.engine.loaded, ['$testOrigin/signup/verify-email']);
+  });
+
+  testWidgets('웹 화면을 다시 만드는 사이에 누른 링크는 다 만든 뒤에 연다', (tester) async {
+    await open(tester);
+    bench.engine.arrive('/tasks');
+    final hold = bench.holdEngine = Completer<void>();
+    bench.engine.events.onFailure(LoadFailure.crashed, null);
+    await tester.pump();
+    await tester.pump();
+    bench.native.linkEvents.add('$testOrigin/signup/verify-email');
+    await tester.pump();
+    bench.holdEngine = null;
+    hold.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(bench.engines, hasLength(2));
+    expect(bench.engine.loaded, ['$testOrigin/signup/verify-email']);
+  });
+
   testWidgets('뒤로 가기는 대화상자, 방문 기록, 종료 순서로 처리한다', (tester) async {
     await open(tester);
     final engine = bench.engine..arrive('/tasks');

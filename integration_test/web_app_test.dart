@@ -56,6 +56,24 @@ void main() {
     }
   }
 
+  /// 맨 앞 창의 종류. 앱 자신의 응답 없음 창에도 앱 이름이 들어 있으므로 먼저 가른다.
+  Future<String> frontWindow() async {
+    final focus = await device('focus');
+    if (RegExp('Application (Not Responding|Error)').hasMatch(focus)) {
+      if (focus.contains('agency.sairo.sairo_mobile')) return 'app-stopped';
+      return focus.contains('com.android.systemui')
+          ? 'system-ui-stopped'
+          : 'other-stopped';
+    }
+    if (focus.contains('agency.sairo.sairo_mobile')) return 'app';
+    if (!focus.contains('mCurrentFocus=Window')) return 'none';
+    if (RegExp('[Ll]auncher').hasMatch(focus)) return 'launcher';
+    if (focus.contains('permissioncontroller')) return 'permission';
+    return RegExp('NotificationShade|StatusBar|Keyguard').hasMatch(focus)
+        ? 'shade'
+        : 'other';
+  }
+
   Future<void> pause([int milliseconds = 500]) =>
       tester.pump(Duration(milliseconds: milliseconds));
   Future<void> shot(String name) async {
@@ -160,12 +178,28 @@ void main() {
       'href:location.href,page:[innerWidth,innerHeight,devicePixelRatio]})})()',
     );
     // 시스템 창이 앞에 있으면 터치가 웹에 닿지 않는다. 터치가 사라진 경우와 구분해 알린다.
-    await until(
-      '누르기 전에 앱 창이 맨 앞에 있음',
-      () async =>
-          (await device('focus')).contains('agency.sairo.sairo_mobile'),
-      seconds: 20,
-    );
+    // 앱 창을 가린 것이 무엇인지에 따라 앱의 문제인지 기기의 문제인지가 갈린다. 창 이름은 그대로 남기지 않는다.
+    var front = await frontWindow();
+    for (var i = 0; front != 'app' && i < 40; i++) {
+      await pause();
+      front = await frontWindow();
+    }
+    if (front != 'app') {
+      await until(
+        switch (front) {
+          'app-stopped' => '누르기 전 맨 앞 창: 이 앱의 응답 없음 또는 중단 창',
+          'system-ui-stopped' => '누르기 전 맨 앞 창: 시스템 화면의 응답 없음 또는 중단 창',
+          'other-stopped' => '누르기 전 맨 앞 창: 다른 앱의 응답 없음 또는 중단 창',
+          'launcher' => '누르기 전 맨 앞 창: 기기 홈 화면',
+          'permission' => '누르기 전 맨 앞 창: 권한 요청 창',
+          'shade' => '누르기 전 맨 앞 창: 알림 창 또는 잠금 화면',
+          'none' => '누르기 전 맨 앞 창: 없음',
+          _ => '누르기 전 맨 앞 창: 그 밖의 창',
+        },
+        () => false,
+        seconds: 1,
+      );
+    }
     await until(
       '누르기 직전에도 같은 웹 화면',
       () => js('window.tapWait === true'),
@@ -442,8 +476,7 @@ void main() {
       await device('back');
       await until(
         '앱으로 복귀',
-        () async =>
-            (await device('focus')).contains('agency.sairo.sairo_mobile'),
+        () async => await frontWindow() == 'app',
       );
     } else {
       await run('$input.closest("label").scrollIntoView({block:"center"})');

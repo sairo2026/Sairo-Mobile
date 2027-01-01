@@ -34,13 +34,15 @@ def scrub(text):
 WAIT = re.compile(
     r"시간 안에 확인하지 못했습니다: (.{1,80}?) \(failure=(null|LoadFailure\.[a-zA-Z]{1,30})"
     r"(?:, phase=(ShellPhase\.[a-zA-Z]{1,30}))?"
+    r"(?:, web=(idle|running|done|failed), files=(idle|running|done|failed))?"
 )
 
 
 def waits(text, sources):
-    for label, failure, phase in WAIT.findall(text):
+    for label, failure, phase, web, files in WAIT.findall(text):
         if f"'{label}'" in sources:
-            yield f"Wait ran out: {label} (failure={failure}, phase={phase or 'unknown'})"
+            cleanup = f", web={web}, files={files}" if web else ""
+            yield f"Wait ran out: {label} (failure={failure}, phase={phase or 'unknown'}{cleanup})"
 
 
 def describe(lines, sources=""):

@@ -22,6 +22,10 @@ class _ObservedNative extends MethodChannelShellNative {
   int websiteCleanups = 0;
   int fileCleanups = 0;
 
+  /// 마지막 정리가 아직 진행 중인지, 끝났는지, 실패했는지. 시간이 모자란 것과 지우지 못한 것을 구분한다.
+  String web = 'idle';
+  String files = 'idle';
+
   @override
   Future<void> detach(int viewId) async {
     await super.detach(viewId);
@@ -30,13 +34,27 @@ class _ObservedNative extends MethodChannelShellNative {
 
   @override
   Future<void> clearWebData() async {
-    await super.clearWebData();
+    web = 'running';
+    try {
+      await super.clearWebData();
+    } on Object {
+      web = 'failed';
+      rethrow;
+    }
+    web = 'done';
     websiteCleanups++;
   }
 
   @override
   Future<void> clearTemporaryFiles() async {
-    await super.clearTemporaryFiles();
+    files = 'running';
+    try {
+      await super.clearTemporaryFiles();
+    } on Object {
+      files = 'failed';
+      rethrow;
+    }
+    files = 'done';
     fileCleanups++;
   }
 }
@@ -79,7 +97,8 @@ void main() {
       }
     }
     fail('시간 안에 확인하지 못했습니다: $what (failure=${controller().failure}, '
-        'phase=${controller().phase}, requests=${site.requests})');
+        'phase=${controller().phase}, web=${native.web}, files=${native.files}, '
+        'requests=${site.requests})');
   }
 
   Future<bool> js(String script) async =>

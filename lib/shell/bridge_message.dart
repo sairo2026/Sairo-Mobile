@@ -59,6 +59,8 @@ sealed class BridgeMessage {
         final known = args['hasPrincipal'];
         if (!only({'hasPrincipal'}) || known is! bool) return null;
         return PageReady(hasPrincipal: known);
+      case 'session.confirmed':
+        return args.isEmpty ? const SessionConfirmed() : null;
       case 'session.expired':
         return args.isEmpty ? const SessionExpired() : null;
       case 'session':
@@ -128,6 +130,10 @@ class PageReady extends BridgeMessage {
 
 class SessionSignedIn extends BridgeMessage {
   const SessionSignedIn();
+}
+
+class SessionConfirmed extends BridgeMessage {
+  const SessionConfirmed();
 }
 
 class SessionExpired extends BridgeMessage {

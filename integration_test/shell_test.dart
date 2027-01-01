@@ -448,6 +448,10 @@ void main() {
   ) async {
     await open(tester);
     await onPage(tester, '/home');
+    await run('signIn()');
+    await until(tester, '최초 로그인', () => js('document.title === "signed-in"'));
+    await run('window.__sairoShell.sessionChanged("signed-in")');
+    await tester.pump(const Duration(milliseconds: 300));
     final previous = controller().epoch;
     final files = native.fileCleanups;
     final web = native.websiteCleanups;
@@ -466,7 +470,8 @@ void main() {
     await run('signIn()');
     await until(tester, '재인증', () => js('document.title === "signed-in"'));
     await run(
-      'window.__sairoShell.sessionChanged("signed-in");'
+      'window.__sairoShell.sessionConfirmed();'
+      'window.__sairoShell.sessionConfirmed();'
       'location.assign(sessionStorage.getItem("return"));',
     );
     await until(
@@ -475,6 +480,9 @@ void main() {
       () => controller().epoch >= previous + 2 && controller().canUseFiles,
     );
     await onPage(tester, '/tasks');
+    await run('window.__sairoShell.sessionConfirmed()');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(controller().epoch, previous + 2);
     expect(site.lastCookie, contains('session=member-a'));
     expect(native.websiteCleanups, web);
     expect(await controller().engine!.canGoBack(), isFalse);

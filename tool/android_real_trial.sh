@@ -95,6 +95,9 @@ app_result=0
 if (( app_result == 124 || app_result == 137 )); then
   echo 'Internal Android journey timed out or was terminated' >&3
 fi
+if (( app_result != 0 )) && [[ ! -e "$tls/http-reached" ]]; then
+  echo 'App test ended before its WebView opened the first loopback page' >&3
+fi
 # Only the name of an absent milestone may be printed on failure.
 phase=loopback
 [[ -f "$tls/http-reached" && -f "$tls/https-reached" ]]

@@ -300,6 +300,7 @@ void main() {
       ..post('ready', {'hasPrincipal': true});
     await tester.pump();
     bench.log.clear();
+    old.post('session.confirmed');
     old.post('session.expired', {}, 'https://other.invalid');
     old.post('session.expired', {'extra': true});
     await tester.pump();
@@ -322,9 +323,11 @@ void main() {
 
     old.arrive('/login');
     old.post('session', {'type': 'signed-in'});
+    old.post('session.confirmed');
     old.arrive('/tasks');
     await tester.pumpAndSettle();
     expect(old.closed, isTrue);
+    expect(bench.engines, hasLength(2));
     expect(bench.engine.loaded, ['$testOrigin/tasks']);
     expect(bench.log, isNot(contains('clearWebData')));
     expect(await bench.engine.events.onPickFiles(request), isNotEmpty);
@@ -343,6 +346,23 @@ void main() {
     expect(first.closed, isTrue);
     expect(bench.engine.loaded, ['$testOrigin/login']);
     expect(bench.log, contains('clearFiles'));
+    expect(bench.log, isNot(contains('clearWebData')));
+
+    // 만료됐던 창이 없어져도 새 로그인 문서에서 확인된 같은 회원은 복귀할 수 있다.
+    final before = bench.engines.length;
+    first.post('session.confirmed');
+    bench.engine
+      ..arrive('/login')
+      ..post('session.confirmed')
+      ..post('session.confirmed')
+      ..arrive('/home');
+    await tester.pumpAndSettle();
+    expect(bench.engines, hasLength(before + 1));
+    final active = bench.engine..arrive('/home');
+    active.post('session.confirmed');
+    await tester.pumpAndSettle();
+    expect(bench.engine, same(active));
+    expect(bench.engine.loaded, ['$testOrigin/home']);
     expect(bench.log, isNot(contains('clearWebData')));
   });
 

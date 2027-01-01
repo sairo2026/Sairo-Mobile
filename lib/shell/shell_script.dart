@@ -251,6 +251,12 @@ function (config) {
   // 현재 문서가 바로 닫히면 다른 문서의 비동기 수신을 기다릴 수 없다.
   var sessionChannelName = 'sairo-session';
   var sessionStorageKey = 'sairo:session-change';
+  var storageOnlyKey = sessionStorageKey + ':storage-only';
+  var receiverReady = false;
+  function acceptedSessionKey(key) {
+    // 보낸 창이 채널 전송에 성공해도 받는 창이 채널을 열지 못한 경우가 있다.
+    return key === sessionStorageKey || (!receiverReady && key === storageOnlyKey);
+  }
   var sentLogout = false;
   var localChange = null;
   function sessionEvent(message) {
@@ -280,14 +286,13 @@ function (config) {
     else sessionEvent(message);
   }
   window.addEventListener('storage', function (event) {
-    if (!event.isTrusted || event.key !== sessionStorageKey) return;
+    if (!event.isTrusted || !acceptedSessionKey(event.key)) return;
     try {
       if (event.storageArea !== window.localStorage || new URL(event.url).origin !== config.origin) return;
       storedSession(event.newValue, false);
     } catch (_) { /* 접근할 수 없는 저장소나 잘못된 형식은 무시한다. */ }
   });
 
-  var receiverReady = false;
   if (typeof BroadcastChannel === 'function') {
     try {
       var Receiver = window.BroadcastChannel;
@@ -319,14 +324,14 @@ function (config) {
     } catch (_) { /* 채널 생성이 거부돼도 직접 호출 통로를 제공한다. */ }
   }
   if (!receiverReady && window.Storage) {
-    // 저장소 이벤트는 기록한 문서에서 발생하지 않는다. 구 웹이 기록한 이 키만 확인한다.
+    // 같은 문서에는 저장소 이벤트가 오지 않는다. 세션 알림 키 이외에는 관여하지 않는다.
     try {
       var storage = window.localStorage;
       var put = window.Storage.prototype.setItem;
       Object.defineProperty(window.Storage.prototype, 'setItem', {
         value: function (key, value) {
           var result = Reflect.apply(put, this, arguments);
-          if (this === storage && key === sessionStorageKey) {
+          if (this === storage && acceptedSessionKey(key)) {
             try { storedSession(value, true); } catch (_) { /* 원래 쓰기 결과를 유지한다. */ }
           }
           return result;
@@ -340,6 +345,10 @@ function (config) {
       save: save,
       closeDialog: closeDialog,
       openSettings: function () { return post('settings.open'); },
+      sessionConfirmed: function () {
+        if (this !== window.__sairoShell || arguments.length !== 0 || sentLogout) return false;
+        return post('session.confirmed');
+      },
       sessionExpired: function () {
         if (this !== window.__sairoShell || arguments.length !== 0 || sentLogout) return false;
         return post('session.expired');

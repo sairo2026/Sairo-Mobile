@@ -24,6 +24,11 @@ void main() {
   };
 
   test('승인된 출처의 최상위 문서가 보낸 메시지만 받는다', () {
+    final confirmed = message('session.confirmed');
+    expect(parse(confirmed), isA<SessionConfirmed>());
+    expect(parse(confirmed, main: false), isNull);
+    expect(parse(confirmed, source: 'https://other.invalid'), isNull);
+    expect(parse(message('session.confirmed', {'scope': 'member'})), isNull);
     final expired = message('session.expired');
     expect(parse(expired), isA<SessionExpired>());
     expect(parse(expired, main: false), isNull);

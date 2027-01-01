@@ -33,6 +33,7 @@ with Path(sys.argv[1]).open(encoding="utf-8", errors="replace") as lines:
         locations.update(re.findall(r'\b(?:shell_test|web_app_test|android_real_test)\.dart:\d{1,5}', line))
 print("Test failed", *sorted(locations)[:8])
 PY
+  python3 tool/flutter_failure_stage.py "$events" || true
   exit "$exit_code"
 fi
 python3 tool/check_flutter_run.py "$kind" "$events"

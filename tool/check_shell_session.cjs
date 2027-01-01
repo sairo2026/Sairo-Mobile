@@ -65,6 +65,7 @@ function page({
       isTrusted: true, key: "sairo:session-change", url: origin + "/home",
       storageArea: browser.localStorage, newValue: value, ...attributes,
     }),
+    confirmations: () => signals.filter(item => item.name === "session.confirmed"),
     expirations: () => signals.filter(item => item.name === "session.expired"),
     messages: () => signals.filter(item => item.name === "session"),
     flush: () => queue.splice(0).forEach(deliver => deliver()),
@@ -130,6 +131,39 @@ async function checkFallback(webkit) {
     send(tab, logout);
     tab.flush();
     assert.deepEqual(tab.messages().map(m => m.args.type), ["signed-in", "signed-in", "signed-out"]);
+  }
+  assert.equal(api.sessionConfirmed("invalid"), false);
+  assert.equal(api.sessionConfirmed.call({}), false);
+  assert.equal(api.sessionConfirmed(), true);
+  assert.deepEqual(expiry.confirmations(), [{ name: "session.confirmed", v: 1, args: {} }]);
+  const secondary = key + ":storage-only";
+  for (const channel of ["ready", "missing", "blocked", "reject"]) {
+    const tab = page({ webkit, channel });
+    const listening = channel === "ready" || channel === "reject";
+    const data = JSON.stringify(login);
+    tab.remoteStorage(data, { key: secondary, isTrusted: false });
+    tab.remoteStorage(data, { key: secondary, url: "https://other.invalid/" });
+    tab.remoteStorage(data, { key: secondary, storageArea: tab.browser.sessionStorage });
+    tab.remoteStorage(JSON.stringify({ ...login, scope: "operator" }), { key: secondary });
+    assert.equal(tab.messages().length, 0);
+    // Only a receiver that could not establish a channel uses the secondary write.
+    tab.remoteStorage(data, { key: secondary });
+    assert.equal(tab.messages().length, listening ? 0 : 1);
+    if (channel === "ready") {
+      tab.outside().postMessage(login);
+      tab.flush();
+      assert.equal(tab.messages().length, 1);
+    }
+    if (channel !== "reject") {
+      tab.remoteStorage(JSON.stringify(logout), { key: secondary });
+      if (listening) tab.outside().postMessage(logout);
+      tab.flush();
+      assert.deepEqual(tab.messages().map(m => m.args.type), ["signed-in", "signed-out"]);
+    }
+    // The local sender may work after an earlier receiver construction failure.
+    const localTab = page({ webkit, channel });
+    localTab.browser.localStorage.setItem(secondary, data);
+    assert.equal(localTab.messages().length, listening ? 0 : 1);
   }
   const old = page({ webkit, channel: "missing" });
   const local = old.browser.localStorage;

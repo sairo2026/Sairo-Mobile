@@ -439,6 +439,9 @@ class ShellController extends ChangeNotifier {
         if (message.hasPrincipal) _sessionSeen = true;
       case SessionSignedIn():
         _onSignedIn();
+      case SessionConfirmed():
+        // 일반 접근 재조회는 로그인 전환이 아니다. 만료를 기억한 주 창만 복구한다.
+        if (!isWindow && _expired) _onSignedIn();
       case SessionExpired():
         if (isWindow) {
           ui.expiredInWindow();
@@ -572,6 +575,8 @@ class ShellController extends ChangeNotifier {
   }
 
   void _onSignedIn() {
+    // 같은 재인증의 명시적 로그인과 서버 확인이 함께 와도 한 번만 교체한다.
+    if (_phase != ShellPhase.ready || (_expired && _rebuildPending)) return;
     final switched = _sessionSeen;
     _sessionSeen = true;
     if (!switched || isWindow) return;

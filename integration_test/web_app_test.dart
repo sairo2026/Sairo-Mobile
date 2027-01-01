@@ -151,6 +151,7 @@ void main() {
       '+" "+(n.textContent||"").trim().slice(0,30):"none"}'
       'function send(path,value){fetch(path,{method:"POST",keepalive:true,'
       'body:JSON.stringify(value)})}'
+      'window.tapWait=true;'
       'addEventListener("pointerdown",function(t){send("/api/__touch",'
       '{x:Math.round(t.clientX),y:Math.round(t.clientY),on:name(t.target),'
       'trusted:t.isTrusted,matched:e.contains(t.target)})},{capture:true,once:true});'
@@ -165,6 +166,11 @@ void main() {
           (await device('focus')).contains('agency.sairo.sairo_mobile'),
       seconds: 20,
     );
+    await until(
+      '누르기 직전에도 같은 웹 화면',
+      () => js('window.tapWait === true'),
+      seconds: 3,
+    );
     final view = tester.view;
     lastPress = await device('tap-point', {
       'top': '${view.padding.top.round()}',
@@ -172,10 +178,30 @@ void main() {
     });
     // 화면이 넘어가지 않을 때 터치가 닿지 않은 것인지 웹이 반응하지 않은 것인지 가른다.
     var touch = '';
-    await until('터치가 웹 화면에 전달됨', () async {
+    var samePage = true;
+    final limit = DateTime.now().add(const Duration(seconds: 10));
+    while (touch.isEmpty && samePage && DateTime.now().isBefore(limit)) {
+      await pause(200);
       touch = await device('touched');
-      return touch.isNotEmpty;
-    }, seconds: 10);
+      if (touch.isEmpty) {
+        try {
+          samePage = await js('window.tapWait === true');
+        } on Exception {
+          // 화면이 바뀌는 중에는 스크립트를 실행할 수 없다. 다시 확인한다.
+        }
+      }
+    }
+    if (touch.isEmpty && !samePage) {
+      // 눌러서 바로 화면이 넘어간 경우에는 터치 기록이 조금 늦게 도착할 수 있다.
+      await until('누른 뒤 웹 화면이 바뀌었지만 터치 기록이 없음', () async {
+        touch = await device('touched');
+        return touch.isNotEmpty;
+      }, seconds: 5);
+    }
+    if (touch.isEmpty && tester.view.viewInsets.bottom > 0) {
+      await until('키보드가 열려 있어 터치가 닿지 않음', () => false, seconds: 1);
+    }
+    await until('터치가 웹 화면에 전달됨', () => touch.isNotEmpty, seconds: 1);
     lastPress = '$lastPress, 웹이 받은 터치 $touch';
     final actual = jsonDecode(touch) as Map<String, dynamic>;
     expect(actual['trusted'], isTrue, reason: lastPress);
@@ -285,7 +311,11 @@ void main() {
           '||!!document.querySelector("nav[aria-label=\'주요 메뉴\']"))',
         ),
       );
-      if (!await js('location.pathname === "/login"')) return;
+      if (!await js('location.pathname === "/login"')) {
+        // 세션이 남아 있으면 마지막 메뉴가 바로 열린다. 사용자가 누를 수 있게 다 열린 뒤에 이어 간다.
+        await settled('/[a-z/-]+');
+        return;
+      }
     }
     await until('로그인 화면', () => js('location.pathname === "/login"'));
     await settled('/login');

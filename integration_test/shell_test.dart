@@ -530,6 +530,12 @@ void main() {
     site.broken = false;
     final requestsBeforeRetry = site.requests.length;
     await tester.tap(find.text('다시 시도'));
+    // 오류 응답을 받은 화면도 주소가 /tasks다. 다시 보낸 요청이 나간 뒤에 화면을 확인한다.
+    await until(
+      tester,
+      '서버 오류 뒤 다시 보낸 요청',
+      () => site.requests.skip(requestsBeforeRetry).contains('/tasks'),
+    );
     await onPage(tester, '/tasks');
     expect(site.requests.skip(requestsBeforeRetry), contains('/tasks'));
     expect(site.lastCookie, contains('session=member-a'));
@@ -547,6 +553,11 @@ void main() {
     await site.resume();
     final requestsBeforeResume = site.requests.length;
     await tester.tap(find.text('다시 시도'));
+    await until(
+      tester,
+      '연결 복구 뒤 다시 보낸 요청',
+      () => site.requests.skip(requestsBeforeResume).contains('/home'),
+    );
     await onPage(tester, '/home');
     expect(site.requests.skip(requestsBeforeResume), contains('/home'));
     expect(site.requests.where((path) => path == '/api/sign-in'), hasLength(1));

@@ -39,19 +39,28 @@ class SessionCleaner {
   static const stepLimit = Duration(seconds: 10);
 
   static const _pendingKey = 'shell.cleanupPending';
+  static const _flagLimit = Duration(seconds: 2);
 
   /// 지난번 정리가 끝나지 않았는지. 정리 도중 앱이 꺼졌거나 다 지우지 못하면 다음 시작 때 먼저 지운다.
   static Future<bool> isPending() async {
-    final preferences = await SharedPreferences.getInstance();
+    final preferences = await SharedPreferences.getInstance().timeout(
+      _flagLimit,
+    );
     return preferences.get(_pendingKey) == true;
   }
 
-  static Future<void> _markPending(bool pending) async {
+  /// 정리를 시작하기로 한 즉시 남긴다. 로그인 화면을 기다리는 사이에 앱이 꺼져도 다음 시작 때 정리한다.
+  static Future<void> markPending() => _setPending(true);
+
+  static Future<void> _setPending(bool pending) async {
     try {
-      final preferences = await SharedPreferences.getInstance();
+      final preferences = await SharedPreferences.getInstance().timeout(
+        _flagLimit,
+      );
       await (pending
-          ? preferences.setBool(_pendingKey, true)
-          : preferences.remove(_pendingKey));
+              ? preferences.setBool(_pendingKey, true)
+              : preferences.remove(_pendingKey))
+          .timeout(_flagLimit);
     } on Exception {
       // 표시를 남기지 못해도 지금 하는 정리는 그대로 진행한다.
     }
@@ -61,7 +70,7 @@ class SessionCleaner {
     Map<CleanupStep, Future<void> Function()> steps,
   ) async {
     final failed = <CleanupStep>{};
-    await _markPending(true);
+    await _setPending(true);
     for (final MapEntry(key: step, value: run) in steps.entries) {
       try {
         await run().timeout(
@@ -71,7 +80,7 @@ class SessionCleaner {
         failed.add(step);
       }
     }
-    if (failed.isEmpty) await _markPending(false);
+    if (failed.isEmpty) await _setPending(false);
     return failed;
   }
 }

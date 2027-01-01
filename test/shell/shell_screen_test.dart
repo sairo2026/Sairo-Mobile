@@ -447,6 +447,39 @@ void main() {
       expect(await SessionCleaner.isPending(), isFalse);
     });
 
+    testWidgets('정리부터 시작해도 처음 누른 링크를 정리한 뒤에 연다', (tester) async {
+      SharedPreferences.setMockInitialValues({'shell.cleanupPending': true});
+      bench.native
+        ..initialLink = '$testOrigin/signup/verify-email'
+        ..failClear = true;
+      await open(tester);
+      await tester.pump();
+      expect(bench.engines, isEmpty);
+      bench.native.failClear = false;
+      await tester.tap(find.text('다시 정리하기'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(bench.engine.loaded, ['$testOrigin/signup/verify-email']);
+      bench.native.linkEvents.add('$testOrigin/tasks');
+      await tester.pump();
+      expect(bench.engine.loaded.last, '$testOrigin/tasks');
+    });
+
+    testWidgets('로그인 화면을 기다리는 동안에도 미완료 표시가 남아 있다', (tester) async {
+      await open(tester);
+      bench.engine
+        ..arrive('/tasks')
+        ..post('session', {'type': 'signed-out'});
+      await tester.pump();
+      expect(bench.log, isNot(contains('clearWebData')));
+      expect(await SessionCleaner.isPending(), isTrue);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(bench.engine.loaded, ['$testOrigin/login']);
+      expect(await SessionCleaner.isPending(), isFalse);
+    });
+
     testWidgets('다른 출처가 보낸 로그아웃 신호는 무시한다', (tester) async {
       await open(tester);
       bench.engine.post('session', {'type': 'signed-out'}, 'https://evil.example');

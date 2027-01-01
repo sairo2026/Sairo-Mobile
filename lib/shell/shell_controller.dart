@@ -104,6 +104,9 @@ class ShellController extends ChangeNotifier {
   Uri? _top;
   Uri? _current;
   Uri? _retryTarget;
+
+  /// 끝내지 못한 정리부터 시작했을 때, 정리한 뒤 열 첫 링크.
+  Uri? _afterCleanup;
   Completer<Uri>? _loginReached;
 
   Uri get _home => policy.webOrigin.replace(path: '/home');
@@ -136,7 +139,18 @@ class ShellController extends ChangeNotifier {
       unfinished = false;
     }
     if (_disposed) return;
-    if (unfinished) return _signOut();
+    if (unfinished) {
+      // 첫 링크를 꺼내야 네이티브가 이후의 링크도 보낸다. 가입 인증처럼 로그인 전에 여는 링크는 정리한 뒤 이어서 연다.
+      Uri? link;
+      try {
+        final first = await native.takeInitialLink();
+        if (first != null) link = policy.resolveLink(first);
+      } on Exception {
+        link = null;
+      }
+      if (_disposed) return;
+      return _signOut(openAfter: link);
+    }
     // 앱이 강제로 끝났을 때 남은 임시 파일부터 지운다.
     try {
       await native.clearTemporaryFiles();
@@ -602,6 +616,7 @@ class ShellController extends ChangeNotifier {
     if (_phase != ShellPhase.ready) return;
     _phase = ShellPhase.cleaning;
     notifyListeners();
+    unawaited(SessionCleaner.markPending());
     ui.closeWindows();
     final old = _engine;
     await _quietly(() async => old?.clearHttpCache());
@@ -618,10 +633,12 @@ class ShellController extends ChangeNotifier {
     if (_phase == ShellPhase.ready) unawaited(_signOut());
   }
 
-  Future<void> _signOut() async {
+  Future<void> _signOut({Uri? openAfter}) async {
     _phase = ShellPhase.cleaning;
     _failure = null;
+    _afterCleanup = openAfter ?? _afterCleanup;
     notifyListeners();
+    unawaited(SessionCleaner.markPending());
     ui.closeWindows();
     // 웹이 로그인 화면으로 옮기며 붙인 안내(탈퇴 완료 등)를 살린다.
     final current = _current;
@@ -641,7 +658,9 @@ class ShellController extends ChangeNotifier {
     _sessionSeen = false;
     _expiryCleanup = null;
     _rebuildPending = false;
-    await _open(target);
+    final after = _afterCleanup;
+    _afterCleanup = null;
+    await _open(after ?? target);
   }
 
   /// 다 지우지 못했으면 웹 화면을 다시 열지 않는다. 다음 사람이 이전 자료를 보게 두지 않는다.

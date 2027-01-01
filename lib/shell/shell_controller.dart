@@ -185,8 +185,8 @@ class ShellController extends ChangeNotifier {
     } on Object catch (error) {
       if (!alive()) return;
       // 웹 화면을 만들지 못했다. 다시 시도하면 처음부터 새로 만든다.
-      _retryTarget = url;
       _phase = ShellPhase.ready;
+      _retryTarget = _takeAfterCleanup() ?? url;
       _failure = error is UnsupportedWebView
           ? LoadFailure.unsupported
           : LoadFailure.unknown;
@@ -200,8 +200,10 @@ class ShellController extends ChangeNotifier {
     _engine = created;
     _phase = ShellPhase.ready;
     _failure = null;
+    // 웹 화면을 만드는 사이에 누른 링크까지 여기서 꺼낸다. 남겨 두면 다음 로그아웃 뒤에 엉뚱하게 열린다.
+    final target = _takeAfterCleanup() ?? url;
     notifyListeners();
-    await _load(url);
+    await _load(target);
   }
 
   ShellEngineEvents _events(bool Function() alive) => ShellEngineEvents(
@@ -607,7 +609,7 @@ class ShellController extends ChangeNotifier {
   Future<void> _reopenAtLogin() async {
     await _retire(_engine);
     await _expiryCleanup;
-    if (!_disposed) await _open(_takeAfterCleanup() ?? _login);
+    if (!_disposed) await _open(_login);
   }
 
   void _onSignedIn() {
@@ -639,7 +641,7 @@ class ShellController extends ChangeNotifier {
     if (_disposed) return;
     if (failed.isNotEmpty) return _cleanupFailed();
     _expiryCleanup = null;
-    await _open(_takeAfterCleanup() ?? target);
+    await _open(target);
   }
 
   void signOut() {
@@ -671,7 +673,7 @@ class ShellController extends ChangeNotifier {
     _sessionSeen = false;
     _expiryCleanup = null;
     _rebuildPending = false;
-    await _open(_takeAfterCleanup() ?? target);
+    await _open(target);
   }
 
   /// 다 지우지 못했으면 웹 화면을 다시 열지 않는다. 다음 사람이 이전 자료를 보게 두지 않는다.

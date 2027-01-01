@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sairo_mobile/app/theme.dart';
@@ -479,6 +481,59 @@ void main() {
       await tester.pump();
       expect(bench.log, contains('clearWebData'));
       expect(bench.engines, hasLength(2));
+      expect(bench.engine.loaded, ['$testOrigin/signup/verify-email']);
+    });
+
+    testWidgets('새 웹 화면을 만드는 사이에 누른 링크도 바로 열고 다음 로그아웃까지 남기지 않는다', (
+      tester,
+    ) async {
+      Future<void> leave() async {
+        bench.engine
+          ..arrive('/tasks')
+          ..post('session', {'type': 'signed-out'})
+          ..arrive('/login');
+        for (var i = 0; i < 4; i++) {
+          await tester.pump();
+        }
+      }
+
+      await open(tester);
+      final hold = bench.holdEngine = Completer<void>();
+      await leave();
+      expect(bench.log, contains('clearWebData'));
+      expect(bench.engines, hasLength(1));
+      bench.native.linkEvents.add('$testOrigin/signup/verify-email');
+      await tester.pump();
+      bench.holdEngine = null;
+      hold.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(bench.engines, hasLength(2));
+      expect(bench.engine.loaded, ['$testOrigin/signup/verify-email']);
+
+      await leave();
+      expect(bench.engines, hasLength(3));
+      expect(bench.engine.loaded, ['$testOrigin/login']);
+    });
+
+    testWidgets('정리하지 못한 화면에서 누른 링크는 다시 정리한 뒤에 연다', (tester) async {
+      await open(tester);
+      bench.native.failClear = true;
+      bench.engine
+        ..arrive('/tasks')
+        ..post('session', {'type': 'signed-out'})
+        ..arrive('/login');
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      bench.native.linkEvents.add('$testOrigin/signup/verify-email');
+      await tester.pump();
+      expect(bench.engines, hasLength(1));
+      bench.native.failClear = false;
+      await tester.tap(find.text('다시 정리하기'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
       expect(bench.engine.loaded, ['$testOrigin/signup/verify-email']);
     });
 

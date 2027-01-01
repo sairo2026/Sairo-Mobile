@@ -177,6 +177,9 @@ class ShellBench {
   final opener = FakeOpener();
   Object? createError;
 
+  /// 웹 화면을 만드는 데 걸리는 시간을 흉내 낸다.
+  Completer<void>? holdEngine;
+
   FakeEngine get engine => engines.last;
 
   late final services = ShellServices(
@@ -186,6 +189,7 @@ class ShellBench {
     opener: opener,
     push: push,
     createEngine: (events) async {
+      await holdEngine?.future;
       if (createError case final error?) throw error;
       final engine = FakeEngine(events, log, engines.length);
       engines.add(engine);

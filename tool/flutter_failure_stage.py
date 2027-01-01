@@ -14,6 +14,9 @@ import sys
 from pathlib import Path
 
 STAGES = (
+    ("download", r"Could not (?:GET|HEAD|resolve|download)\b|Received status code [45]\d\d"),
+    ("source", r"Unresolved reference|\.dart:\d+:\d+: Error:"),
+    ("resources", r"No space left on device|OutOfMemoryError|Gradle build daemon disappeared"),
     ("build", r"Gradle task assemble\w+ failed|BUILD FAILED|Gradle build failed|Compilation failed"),
     ("install", r"INSTALL_(?:PARSE_)?FAILED_|ADB exited with exit code|Error: Failed to install|Install(?:ing)? .{0,80}(?:failed|timed out)"),
     ("launch", r"Error (?:starting|launching) application|Unable to (?:launch|start) the app|Activity class .{0,120}does not exist"),

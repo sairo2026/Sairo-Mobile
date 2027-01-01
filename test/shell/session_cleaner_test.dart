@@ -80,6 +80,26 @@ void main() {
     expect(await SessionCleaner.isPending(), isTrue);
   });
 
+  testWidgets('먼저 돌던 정리가 끝나도 그사이 새로 남긴 표시는 지우지 않는다', (tester) async {
+    final slow = _SlowNative(files: const Duration(seconds: 5));
+    final cleaner = SessionCleaner(
+      native: slow,
+      push: FakePush([]),
+      lastSection: LastSectionStore(),
+    );
+    Set<CleanupStep>? failed;
+    cleaner.switchAccount().then((value) => failed = value);
+    await tester.pump(const Duration(seconds: 1));
+    await SessionCleaner.markPending();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 1));
+    expect(failed, isEmpty);
+    expect(await SessionCleaner.isPending(), isTrue);
+    final again = await signOutWithin(tester, FakeNative([]), Duration.zero);
+    expect(again, isEmpty);
+    expect(await SessionCleaner.isPending(), isFalse);
+  });
+
   testWidgets('다른 단계의 제한 시간은 늘리지 않는다', (tester) async {
     final native = _SlowNative(files: const Duration(minutes: 5));
     expect(await signOutWithin(tester, native, SessionCleaner.stepLimit), {

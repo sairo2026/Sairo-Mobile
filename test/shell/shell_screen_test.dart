@@ -466,6 +466,22 @@ void main() {
       expect(bench.engine.loaded.last, '$testOrigin/tasks');
     });
 
+    testWidgets('정리하는 사이에 누른 링크는 정리한 뒤에 연다', (tester) async {
+      await open(tester);
+      bench.engine
+        ..arrive('/tasks')
+        ..post('session', {'type': 'signed-out'});
+      await tester.pump();
+      bench.native.linkEvents.add('$testOrigin/signup/verify-email');
+      await tester.pump();
+      expect(bench.engines, hasLength(1));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(bench.log, contains('clearWebData'));
+      expect(bench.engines, hasLength(2));
+      expect(bench.engine.loaded, ['$testOrigin/signup/verify-email']);
+    });
+
     testWidgets('로그인 화면을 기다리는 동안에도 미완료 표시가 남아 있다', (tester) async {
       await open(tester);
       bench.engine

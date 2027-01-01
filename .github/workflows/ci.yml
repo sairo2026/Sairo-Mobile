@@ -148,7 +148,11 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Compile before starting the emulator
-        run: flutter build apk --debug --flavor internal --target-platform android-x64 --target integration_test/shell_test.dart > "$RUNNER_TEMP/emulator-build.log" 2>&1
+        run: |
+          if ! flutter build apk --debug --flavor internal --target-platform android-x64 --target integration_test/shell_test.dart > "$RUNNER_TEMP/emulator-build.log" 2>&1; then
+            python3 tool/flutter_failure_stage.py "$RUNNER_TEMP/emulator-build.log"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: sairo2026/Sairo-FE

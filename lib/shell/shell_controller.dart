@@ -105,7 +105,7 @@ class ShellController extends ChangeNotifier {
   Uri? _current;
   Uri? _retryTarget;
 
-  /// 끝내지 못한 정리부터 시작했을 때, 정리한 뒤 열 첫 링크.
+  /// 정리부터 시작했거나 정리하는 사이에 누른 링크. 정리한 뒤에 연다.
   Uri? _afterCleanup;
   Completer<Uri>? _loginReached;
 
@@ -162,7 +162,9 @@ class ShellController extends ChangeNotifier {
       final link = await native.takeInitialLink();
       if (link != null) target = policy.resolveLink(link);
       if (target == null) {
-        final path = await lastSection.restorePath();
+        final path = await lastSection.restorePath().timeout(
+          const Duration(seconds: 2),
+        );
         if (path != null) target = policy.webOrigin.replace(path: path);
       }
     } on Exception {
@@ -421,7 +423,18 @@ class ShellController extends ChangeNotifier {
 
   void _onLink(String url) {
     final target = policy.resolveLink(url);
-    if (target != null) _navigateFromOutside(target);
+    if (target == null) return;
+    if (_phase == ShellPhase.cleaning || _phase == ShellPhase.cleanupFailed) {
+      _afterCleanup = target;
+      return;
+    }
+    _navigateFromOutside(target);
+  }
+
+  Uri? _takeAfterCleanup() {
+    final target = _afterCleanup;
+    _afterCleanup = null;
+    return target;
   }
 
   void _onPushPath(String path) {
@@ -594,7 +607,7 @@ class ShellController extends ChangeNotifier {
   Future<void> _reopenAtLogin() async {
     await _retire(_engine);
     await _expiryCleanup;
-    if (!_disposed) await _open(_login);
+    if (!_disposed) await _open(_takeAfterCleanup() ?? _login);
   }
 
   void _onSignedIn() {
@@ -626,7 +639,7 @@ class ShellController extends ChangeNotifier {
     if (_disposed) return;
     if (failed.isNotEmpty) return _cleanupFailed();
     _expiryCleanup = null;
-    await _open(target);
+    await _open(_takeAfterCleanup() ?? target);
   }
 
   void signOut() {
@@ -658,9 +671,7 @@ class ShellController extends ChangeNotifier {
     _sessionSeen = false;
     _expiryCleanup = null;
     _rebuildPending = false;
-    final after = _afterCleanup;
-    _afterCleanup = null;
-    await _open(after ?? target);
+    await _open(_takeAfterCleanup() ?? target);
   }
 
   /// 다 지우지 못했으면 웹 화면을 다시 열지 않는다. 다음 사람이 이전 자료를 보게 두지 않는다.

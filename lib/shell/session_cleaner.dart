@@ -50,7 +50,13 @@ class SessionCleaner {
   }
 
   /// 정리를 시작하기로 한 즉시 남긴다. 로그인 화면을 기다리는 사이에 앱이 꺼져도 다음 시작 때 정리한다.
-  static Future<void> markPending() => _setPending(true);
+  static Future<void> markPending() {
+    _marks++;
+    return _setPending(true);
+  }
+
+  /// 표시를 새로 남긴 횟수. 먼저 돌던 정리가 끝나면서, 그사이 시작한 로그아웃의 표시를 지우지 않게 한다.
+  static int _marks = 0;
 
   static Future<void> _setPending(bool pending) async {
     try {
@@ -70,6 +76,7 @@ class SessionCleaner {
     Map<CleanupStep, Future<void> Function()> steps,
   ) async {
     final failed = <CleanupStep>{};
+    final marks = _marks;
     await _setPending(true);
     for (final MapEntry(key: step, value: run) in steps.entries) {
       try {
@@ -80,7 +87,7 @@ class SessionCleaner {
         failed.add(step);
       }
     }
-    if (failed.isEmpty) await _setPending(false);
+    if (failed.isEmpty && marks == _marks) await _setPending(false);
     return failed;
   }
 }

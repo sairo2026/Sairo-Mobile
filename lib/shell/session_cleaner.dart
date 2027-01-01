@@ -1,3 +1,5 @@
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'last_section_store.dart';
 import 'push_gateway.dart';
 import 'shell_native.dart';
@@ -36,10 +38,30 @@ class SessionCleaner {
   static const webDataLimit = Duration(seconds: 30);
   static const stepLimit = Duration(seconds: 10);
 
+  static const _pendingKey = 'shell.cleanupPending';
+
+  /// 지난번 정리가 끝나지 않았는지. 정리 도중 앱이 꺼졌거나 다 지우지 못하면 다음 시작 때 먼저 지운다.
+  static Future<bool> isPending() async {
+    final preferences = await SharedPreferences.getInstance();
+    return preferences.get(_pendingKey) == true;
+  }
+
+  static Future<void> _markPending(bool pending) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await (pending
+          ? preferences.setBool(_pendingKey, true)
+          : preferences.remove(_pendingKey));
+    } on Exception {
+      // 표시를 남기지 못해도 지금 하는 정리는 그대로 진행한다.
+    }
+  }
+
   static Future<Set<CleanupStep>> _run(
     Map<CleanupStep, Future<void> Function()> steps,
   ) async {
     final failed = <CleanupStep>{};
+    await _markPending(true);
     for (final MapEntry(key: step, value: run) in steps.entries) {
       try {
         await run().timeout(
@@ -49,6 +71,7 @@ class SessionCleaner {
         failed.add(step);
       }
     }
+    if (failed.isEmpty) await _markPending(false);
     return failed;
   }
 }

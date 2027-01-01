@@ -56,6 +56,30 @@ void main() {
     await tester.pump(const Duration(minutes: 5));
   });
 
+  testWidgets('정리가 끝나야 미완료 표시를 지운다', (tester) async {
+    expect(await SessionCleaner.isPending(), isFalse);
+    final slow = _SlowNative(web: const Duration(seconds: 20));
+    Set<CleanupStep>? failed;
+    SessionCleaner(
+      native: slow,
+      push: FakePush([]),
+      lastSection: LastSectionStore(),
+    ).signOut().then((value) => failed = value);
+    await tester.pump(const Duration(seconds: 5));
+    expect(failed, isNull);
+    expect(await SessionCleaner.isPending(), isTrue);
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pump(const Duration(seconds: 1));
+    expect(failed, isEmpty);
+    expect(await SessionCleaner.isPending(), isFalse);
+
+    final broken = FakeNative([])..failClear = true;
+    expect(await signOutWithin(tester, broken, Duration.zero), {
+      CleanupStep.webData,
+    });
+    expect(await SessionCleaner.isPending(), isTrue);
+  });
+
   testWidgets('다른 단계의 제한 시간은 늘리지 않는다', (tester) async {
     final native = _SlowNative(files: const Duration(minutes: 5));
     expect(await signOutWithin(tester, native, SessionCleaner.stepLimit), {

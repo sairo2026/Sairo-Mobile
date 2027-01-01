@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/android-real.yml'
       - '.github/workflows/ci.yml'
+      - 'lib/**'
+      - 'android/**'
+      - 'pubspec.*'
       - 'integration_test/android_real_test.dart'
       - 'integration_test/billing_checks.dart'
       - 'tool/android_real_*'
@@ -35,6 +38,7 @@ jobs:
       - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4
         with:
           channel: stable
+          flutter-version: 3.50.4
           cache: false
       - name: Prepare the hosted emulator
         run: |
@@ -49,7 +53,7 @@ jobs:
         run: |
           test ! -e android/key.properties
           bash tool/android_real_tls.sh > "$RUNNER_TEMP/tls-setup.log" 2>&1
-          flutter pub get > "$RUNNER_TEMP/dependencies.log" 2>&1
+          flutter pub get --enforce-lockfile > "$RUNNER_TEMP/dependencies.log" 2>&1
           flutter build apk --debug --flavor internal --target-platform android-x64 --target integration_test/android_real_test.dart > "$RUNNER_TEMP/internal-build.log" 2>&1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

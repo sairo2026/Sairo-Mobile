@@ -128,6 +128,15 @@ class ShellController extends ChangeNotifier {
     _subscriptions
       ..add(native.links.listen(_onLink))
       ..add(push.openedPaths.listen(_onPushPath));
+    // 지난번 로그아웃 정리를 끝내지 못했으면 이전 계정의 자료로 웹을 열지 않고 정리부터 다시 한다.
+    bool unfinished;
+    try {
+      unfinished = await SessionCleaner.isPending();
+    } on Exception {
+      unfinished = false;
+    }
+    if (_disposed) return;
+    if (unfinished) return _signOut();
     // 앱이 강제로 끝났을 때 남은 임시 파일부터 지운다.
     try {
       await native.clearTemporaryFiles();

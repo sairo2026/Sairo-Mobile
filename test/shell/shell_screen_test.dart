@@ -424,6 +424,29 @@ void main() {
       expect(bench.engine.loaded, ['$testOrigin/login']);
     });
 
+    testWidgets('정리를 끝내지 못하고 앱이 꺼지면 다음에 켤 때 정리한 뒤 로그인 화면을 연다', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        'shell.cleanupPending': true,
+        'shell.lastSection':
+            'customers@${DateTime.now().millisecondsSinceEpoch}',
+      });
+      bench.native.failClear = true;
+      await open(tester);
+      await tester.pump();
+      expect(bench.engines, isEmpty);
+      expect(find.text('로그아웃을 마치지 못했습니다'), findsOneWidget);
+
+      bench.native.failClear = false;
+      await tester.tap(find.text('다시 정리하기'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(bench.engine.loaded, ['$testOrigin/login']);
+      expect(await SessionCleaner.isPending(), isFalse);
+    });
+
     testWidgets('다른 출처가 보낸 로그아웃 신호는 무시한다', (tester) async {
       await open(tester);
       bench.engine.post('session', {'type': 'signed-out'}, 'https://evil.example');

@@ -405,7 +405,12 @@ void main() {
     );
     await until(tester, '이전 화면 폐기', () => controller().epoch != epoch);
     await until(tester, '앱 통로 해제', () => native.detachments > detachments);
-    await until(tester, '웹 데이터 정리', () => native.websiteCleanups > websiteCleanups);
+    await until(
+      tester,
+      '웹 데이터 정리',
+      () => native.websiteCleanups > websiteCleanups,
+      limit: const Duration(seconds: 45),
+    );
     await until(tester, '임시 파일 정리', () => native.fileCleanups > fileCleanups);
     expect(controller().phase, isNot(ShellPhase.cleanupFailed));
     await until(tester, '새 엔진 생성 시작', () => controller().epoch >= epoch + 2);
@@ -450,6 +455,7 @@ void main() {
       () =>
           controller().epoch >= previous + 2 &&
           controller().phase == ShellPhase.ready,
+      limit: const Duration(seconds: 60),
     );
     await onPage(tester, '/login');
     expect(native.websiteCleanups, web + 1);

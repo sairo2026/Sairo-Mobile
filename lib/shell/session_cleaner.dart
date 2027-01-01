@@ -31,13 +31,20 @@ class SessionCleaner {
     CleanupStep.lastSection: lastSection.clear,
   });
 
+  /// iOS는 웹 데이터 삭제를 끝낸 뒤에야 알리며, 느린 기기에서는 10초를 넘긴다. 끝나는 것을 기다리지 않으면
+  /// 다 지운 뒤에도 정리 실패로 잠긴다. 이 시간 안에도 끝나지 않으면 지우지 못한 것으로 본다.
+  static const webDataLimit = Duration(seconds: 30);
+  static const stepLimit = Duration(seconds: 10);
+
   static Future<Set<CleanupStep>> _run(
     Map<CleanupStep, Future<void> Function()> steps,
   ) async {
     final failed = <CleanupStep>{};
     for (final MapEntry(key: step, value: run) in steps.entries) {
       try {
-        await run().timeout(const Duration(seconds: 10));
+        await run().timeout(
+          step == CleanupStep.webData ? webDataLimit : stepLimit,
+        );
       } on Object {
         failed.add(step);
       }

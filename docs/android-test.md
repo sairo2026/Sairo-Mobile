@@ -1,6 +1,6 @@
 # 사이로 Android 시험 설치
 
-이 문서는 1.0.0-test (빌드 1) 시험본에 적용합니다. 패키지 이름은 `agency.sairo.sairo_mobile.debug`입니다. 기존 네이티브 화면(`APP_ENTRY=native`)으로 시작하며 Android 디버그 키로 서명한 내부 시험용입니다. 웹 화면을 여는 시험본(`agency.sairo.sairo_mobile.internal`)은 [별도 문서](webview-inventory.md)를 봅니다. 스토어용 릴리스 서명과 심사를 거치지 않았습니다.
+이 문서는 1.1.0 (빌드 2) 시험본에 적용합니다. 패키지 이름은 `agency.sairo.sairo_mobile.debug`입니다. 기존 네이티브 화면(`APP_ENTRY=native`)으로 시작하며 Android 디버그 키로 서명한 내부 시험용입니다. 웹 화면을 여는 시험본(`agency.sairo.sairo_mobile.internal`)은 [별도 문서](webview-inventory.md)를 봅니다. 스토어용 릴리스 서명과 심사를 거치지 않았습니다.
 
 ## 설치 순서
 

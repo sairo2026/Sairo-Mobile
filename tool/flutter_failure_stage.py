@@ -5,6 +5,8 @@ from it is printed except Android's own install error constants and counts.
 When no test body ever started, the tool's own load error is also printed with
 addresses, paths, quoted values and numbers removed. The app has not run yet at
 that point, so the message cannot hold anything from a signed-in page.
+A wait that ran out is named only when its label is written in the test source,
+together with the app's own phase and failure names.
 """
 import json
 import re
@@ -29,12 +31,25 @@ def scrub(text):
     return re.sub(r"[^A-Za-z#<>.,:()_ -]+", " ", text).strip()[:160]
 
 
-def describe(lines):
+WAIT = re.compile(
+    r"시간 안에 확인하지 못했습니다: (.{1,80}?) \(failure=(null|LoadFailure\.[a-zA-Z]{1,30})"
+    r"(?:, phase=(ShellPhase\.[a-zA-Z]{1,30}))?"
+)
+
+
+def waits(text, sources):
+    for label, failure, phase in WAIT.findall(text):
+        if f"'{label}'" in sources:
+            yield f"Wait ran out: {label} (failure={failure}, phase={phase or 'unknown'})"
+
+
+def describe(lines, sources=""):
     started = finished = 0
     loading = set()
     notes = []
     stages = set()
     codes = set()
+    expired = {}
     for line in lines:
         if line.startswith("{"):
             try:
@@ -48,8 +63,12 @@ def describe(lines):
                         loading.add(event["test"].get("id"))
                     else:
                         started += 1
-                elif event.get("type") == "error" and event.get("testID") in loading:
-                    notes.extend(str(event.get("error", "")).splitlines())
+                elif event.get("type") == "error":
+                    if event.get("testID") in loading:
+                        notes.extend(str(event.get("error", "")).splitlines())
+                    expired.update(dict.fromkeys(waits(str(event.get("error", "")), sources)))
+                elif event.get("type") == "print":
+                    expired.update(dict.fromkeys(waits(str(event.get("message", "")), sources)))
                 elif event.get("type") == "testDone" and not event.get("hidden"):
                     finished += 1
         elif re.search(r"error|exception|fail|unable|what went wrong", line, re.I):
@@ -60,6 +79,7 @@ def describe(lines):
     summary = " ".join(
         ["Failure stage:", *found, f"(tests started={started}, finished={finished})", *sorted(codes)[:3]]
     )
+    summary = "\n".join([summary, *list(expired)[:6]])
     if started:
         return summary
     shown = list(dict.fromkeys(filter(None, map(scrub, notes))))[:8]
@@ -67,5 +87,6 @@ def describe(lines):
 
 
 if __name__ == "__main__":
+    tests = "\n".join(p.read_text(encoding="utf-8") for p in sorted(Path("integration_test").glob("*.dart")))
     with Path(sys.argv[1]).open(encoding="utf-8", errors="replace") as stream:
-        print(describe(stream))
+        print(describe(stream, tests))

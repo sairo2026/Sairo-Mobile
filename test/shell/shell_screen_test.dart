@@ -141,6 +141,41 @@ void main() {
     expect(bench.engines, hasLength(3));
   });
 
+  testWidgets('복구를 멈춘 안내에서는 나중에 누른 링크를 연다', (tester) async {
+    await open(tester);
+    bench.engine.arrive('/tasks');
+    bench.engine.events.onFailure(LoadFailure.crashed, null);
+    await tester.pump();
+    await tester.pump();
+    // 두 번째로 꺼진 화면을 닫는 사이에 첫 링크를 누른다.
+    bench.engine.events.onFailure(LoadFailure.crashed, null);
+    bench.native.linkEvents.add('$testOrigin/signup/verify-email');
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('화면이 중단됐습니다'), findsOneWidget);
+    expect(bench.engines, hasLength(2));
+    bench.native.linkEvents
+      ..add('$testOrigin/login')
+      ..add('$testOrigin/password/reset');
+    await tester.pump();
+    await tester.pump();
+    expect(bench.engines, hasLength(3));
+    expect(bench.engine.loaded, ['$testOrigin/password/reset']);
+  });
+
+  testWidgets('연결 실패 안내 중에 화면이 꺼져도 그사이 누른 링크를 연다', (tester) async {
+    await open(tester);
+    bench.engine.arrive('/tasks');
+    bench.engine.events.onFailure(LoadFailure.offline, '$testOrigin/tasks');
+    await tester.pump();
+    bench.engine.events.onFailure(LoadFailure.crashed, null);
+    bench.native.linkEvents.add('$testOrigin/signup/verify-email');
+    await tester.pump();
+    await tester.pump();
+    expect(bench.engines, hasLength(2));
+    expect(bench.engine.loaded, ['$testOrigin/signup/verify-email']);
+  });
+
   group('결제 흐름', () {
     const toss = 'https://gateway.example/start';
     UrlPolicy simulated() => UrlPolicy(

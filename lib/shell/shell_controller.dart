@@ -381,10 +381,12 @@ class ShellController extends ChangeNotifier {
     final last = _crashedAt;
     final now = _now();
     _crashedAt = now;
+    // 앞선 안내가 남아 있으면 그사이 누른 링크를 따로 열어 이 복구와 겹친다. 먼저 지우고 링크는 맡아 둔다.
+    _failure = null;
     await _retire(_engine);
     if (_disposed) return;
     if (last != null && now.difference(last) < const Duration(minutes: 1)) {
-      _retryTarget = target;
+      _retryTarget = _takeAfterCleanup() ?? target;
       _failure = LoadFailure.crashed;
       notifyListeners();
       return;

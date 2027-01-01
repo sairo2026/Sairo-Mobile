@@ -500,11 +500,14 @@ void main() {
     await goTo('/home');
     if (Platform.isIOS) {
       await run('localStorage.setItem("sairo-text-size", "xlarge")');
+      // 같은 주소를 다시 열므로 이전 문서가 잠시 그대로 보인다. 새 문서가 열린 뒤에 확인한다.
+      await run('window.previousPage = true');
       await controller().engine!.load(Uri.parse('$_webOrigin/home'));
+      await until('다시 연 화면', () => js('window.previousPage !== true'));
       await settled('/home');
-      expect(
-        await js('document.documentElement.dataset.textSize === "xlarge"'),
-        isTrue,
+      await until(
+        '큰 글자 설정',
+        () => js('document.documentElement.dataset.textSize === "xlarge"'),
       );
     }
     await fitsWidth('large-home');

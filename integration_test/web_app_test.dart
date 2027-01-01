@@ -158,6 +158,13 @@ void main() {
       'want:name(e),atCenter:name(h),rect:[r.left,r.top,r.right,r.bottom],'
       'href:location.href,page:[innerWidth,innerHeight,devicePixelRatio]})})()',
     );
+    // 시스템 창이 앞에 있으면 터치가 웹에 닿지 않는다. 터치가 사라진 경우와 구분해 알린다.
+    await until(
+      '누르기 전에 앱 창이 맨 앞에 있음',
+      () async =>
+          (await device('focus')).contains('agency.sairo.sairo_mobile'),
+      seconds: 20,
+    );
     final view = tester.view;
     lastPress = await device('tap-point', {
       'top': '${view.padding.top.round()}',

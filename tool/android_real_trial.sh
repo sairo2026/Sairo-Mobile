@@ -82,6 +82,8 @@ grep -qx 'ready' "$private_dir/trial-account.log"
 
 phase=android
 echo 'Starting internal Android journey' >&3
+awk '/MemAvailable|SwapFree/ {printf "%s %d MB\n", $1, $2/1024}' /proc/meminfo >&3
+df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 {print "Disk free: " $4 " MB"}' >&3
 cd "$GITHUB_WORKSPACE"
 # No server admin settings, database configuration or test mail access in the app process.
 app_result=0

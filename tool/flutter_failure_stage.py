@@ -2,6 +2,9 @@
 
 The raw output can contain synthetic accounts and device details, so nothing
 from it is printed except Android's own install error constants and counts.
+When no test body ever started, the tool's own load error is also printed with
+addresses, paths, quoted values and numbers removed. The app has not run yet at
+that point, so the message cannot hold anything from a signed-in page.
 """
 import json
 import re
@@ -18,8 +21,18 @@ STAGES = (
 )
 
 
+def scrub(text):
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    text = re.sub(r"\b\w+://\S+|\S*[/\\\\@]\S*", "<path>", text)
+    text = re.sub(r"\"[^\"]*\"|'[^']*'", "<value>", text)
+    text = re.sub(r"\b[0-9a-fA-F]{8,}\b|\d+", "#", text)
+    return re.sub(r"[^A-Za-z#<>.,:()_ -]+", " ", text).strip()[:160]
+
+
 def describe(lines):
     started = finished = 0
+    loading = set()
+    notes = []
     stages = set()
     codes = set()
     for line in lines:
@@ -31,15 +44,26 @@ def describe(lines):
             if isinstance(event, dict):
                 if event.get("type") == "testStart":
                     name = str((event.get("test") or {}).get("name", ""))
-                    started += not name.startswith("loading ")
+                    if name.startswith("loading "):
+                        loading.add(event["test"].get("id"))
+                    else:
+                        started += 1
+                elif event.get("type") == "error" and event.get("testID") in loading:
+                    notes.extend(str(event.get("error", "")).splitlines())
                 elif event.get("type") == "testDone" and not event.get("hidden"):
                     finished += 1
+        elif re.search(r"error|exception|fail|unable|what went wrong", line, re.I):
+            notes.append(line)
         stages.update(name for name, pattern in STAGES if re.search(pattern, line))
         codes.update(re.findall(r"INSTALL_(?:PARSE_)?FAILED_[A-Z_]{3,50}", line))
     found = [name for name, _ in STAGES if name in stages] or ["unclassified"]
-    return " ".join(
+    summary = " ".join(
         ["Failure stage:", *found, f"(tests started={started}, finished={finished})", *sorted(codes)[:3]]
     )
+    if started:
+        return summary
+    shown = list(dict.fromkeys(filter(None, map(scrub, notes))))[:8]
+    return "\n".join([summary, *(f"Load note: {note}" for note in shown)])
 
 
 if __name__ == "__main__":

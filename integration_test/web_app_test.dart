@@ -456,6 +456,26 @@ void main() {
       await settled(route);
       await verifyBillingAccess(route);
     }
+
+    // 웹에서 첫 결제와 미납 재결제를 할 수 있는 대표도 앱에서는 구매 단추를 볼 수 없어야 한다.
+    for (final (state, label) in const [
+      ('unpaid', '결제 전'),
+      ('overdue', '미납 제한'),
+    ]) {
+      await device('billing', {'state': state});
+      for (final route in const ['/billing', ...savedBillingRoutes]) {
+        await controller().engine!.load(Uri.parse('$_webOrigin$route'));
+        await settled(route);
+        await verifyBillingAccess(route);
+        if (route != '/billing') continue;
+        await until('구독 상태 $label', () => js('document.body.innerText.includes("$label")'));
+        expect(await js(purchaseOpenOnServer), isTrue);
+        expect(await js(purchaseActionsAbsent), isTrue);
+        await fitsWidth('billing-$state');
+        await shot('billing-$state');
+      }
+    }
+    await device('billing', {'state': 'active'});
     // 매물 사진 파일 선택 창
     await run('window.next.router.push("/properties/new")');
     await settled('/properties/new');

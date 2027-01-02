@@ -31,6 +31,7 @@ const vite = await createVite({
 const { handlers } = await vite.ssrLoadModule("/src/mocks/handlers/index.ts");
 const auth = await vite.ssrLoadModule("/src/mocks/handlers/auth.ts");
 const { applyDemoSeed } = await vite.ssrLoadModule("/src/mocks/demo/apply.ts");
+const billing = await vite.ssrLoadModule("/src/mocks/handlers/billing.ts");
 applyDemoSeed({ storedRole: "OWNER" });
 // 시연 자료는 대표 기준으로 채우지만 로그인 상태의 역할은 바꾸지 않아 여기서 맞춘다.
 const owner = { ...auth.MOCK_ACTIVE_CONTEXT, role: "OWNER" };
@@ -38,6 +39,30 @@ const owner = { ...auth.MOCK_ACTIVE_CONTEXT, role: "OWNER" };
 /** 로그인한 세션. 웹의 모의 응답에는 쿠키가 없어 여기서 확인한다. */
 let session = null;
 let context = null;
+
+/**
+ * 로그인한 대표의 결제 상태를 바꾼다. 웹에서 정상 구매와 출시 프로모션 신청이 모두 열린 상태로 두어,
+ * 앱이 구매를 숨기는 것이 판매가 닫혀 있어서가 아님을 확인한다.
+ */
+function setOwnerBilling(state) {
+  const condition = { active: "ACTIVE", unpaid: "VERIFIED_UNPAID", overdue: "PAYMENT_OVERDUE" }[state];
+  if (!condition) throw new Error("bad state");
+  applyDemoSeed({ storedRole: state === "unpaid" ? "OWNER_UNPAID" : "OWNER" });
+  billing.MOCK_LAUNCH_OFFER.quoteAcceptanceEnabled = state !== "active";
+  if (state === "overdue") {
+    const subscription = billing.billingState.subscription;
+    billing.billingState.subscription = {
+      ...subscription,
+      status: "PAST_DUE_RESTRICTED",
+      pastDueSince: new Date(Date.now() - 10 * 86_400_000).toISOString(),
+      restrictedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+      outstandingAmount: subscription.nextChargeAmount,
+      canRetryPayment: true,
+    };
+  }
+  context = { ...owner, accessCondition: condition };
+  return "ok";
+}
 
 async function readBody(request) {
   const chunks = [];
@@ -138,6 +163,8 @@ function control(url) {
       adb("shell", "input", "tap", String(x), String(y));
       return detail;
     }
+    case "/device/billing":
+      return setOwnerBilling(url.searchParams.get("state"));
     case "/device/reported":
       return reported;
     case "/device/touched":

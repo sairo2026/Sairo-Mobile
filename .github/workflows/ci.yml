@@ -198,6 +198,12 @@ jobs:
           channel: stable
           flutter-version: 3.50.4
           cache: false
+      # The App Store accepts only builds made with Xcode 26 or later.
+      - name: Use the Xcode version the store requires
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          test -d "$xcode"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
       - name: Resolve Flutter dependencies
         run: flutter pub get --enforce-lockfile > "$RUNNER_TEMP/pub.log" 2>&1
       - name: Build the store configuration without signing
@@ -207,6 +213,7 @@ jobs:
           app=build/ios/iphoneos/Runner.app
           plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Info.plist"; }
           test -x "$app/Runner"
+          test "$(plist DTXcode)" -ge 2600
           test "$(plist CFBundleIdentifier)" = agency.sairo.sairoMobile
           test "$(plist CFBundleDisplayName)" = 사이로
           test ! -e "$app/embedded.mobileprovision"

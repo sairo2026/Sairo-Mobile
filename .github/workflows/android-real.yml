@@ -24,8 +24,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      WEB_COMMIT: 0059838dffe86520e66f48806ec5483cd8818de4
-      LAUNCH_BE_REF: 874be453fed22beaffab32256d6230c9073591a6
+      WEB_COMMIT: 4f08406b6e51636b0d459c87ec7507009842515f
+      LAUNCH_BE_REF: 6b1874d709e0b98b48f36f21bfaef8125a47dc3c
       NEXT_PUBLIC_API_MOCKING: disabled
       API_PROXY_TARGET: http://127.0.0.1:8080
       E2E_ROUTINE_OPS_WITHOUT_STEP_UP: '1'

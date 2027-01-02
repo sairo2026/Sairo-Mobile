@@ -68,6 +68,11 @@ void main() {
         'http://10.0.2.2:8080',
       ];
       for (final url in devOnly) {
+        expect(
+          isAllowedBaseUrl(url, release: false, debug: false),
+          isFalse,
+          reason: 'profile $url',
+        );
         expect(isAllowedBaseUrl(url, release: false), isTrue, reason: url);
         expect(isAllowedBaseUrl(url, release: true), isFalse, reason: url);
       }
@@ -91,6 +96,15 @@ void main() {
       final adapter = FakeSairoServer();
       Dio dioFor(String url) =>
           Dio(BaseOptions(baseUrl: url))..httpClientAdapter = adapter;
+      expect(
+        () => ApiClient(
+          baseUrl: 'https://api.example.com',
+          dio: dioFor('http://127.0.0.1:8080'),
+          release: false,
+          debug: false,
+        ),
+        throwsArgumentError,
+      );
       expect(
         () => ApiClient(baseUrl: 'http://api.example.com', release: false),
         throwsArgumentError,

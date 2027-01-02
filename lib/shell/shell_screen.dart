@@ -45,6 +45,7 @@ class ShellServices {
   final ExternalOpener opener;
   final PushGateway push;
   final LastSectionStore lastSection;
+  final _fileSheets = <Route<bool>>{};
   final ShellEngineFactory createEngine;
 
   /// 통합 시험이 저장 창 대신 받은 파일을 확인할 때 쓴다.
@@ -57,6 +58,7 @@ class ShellScreen extends StatefulWidget {
     required this.services,
     this.windowUrl,
     this.onSignedOut,
+    this.onExpired,
     this.exitApp = SystemNavigator.pop,
   });
 
@@ -65,6 +67,7 @@ class ShellScreen extends StatefulWidget {
   /// 있으면 첫 창 위에 겹쳐 연 창이다.
   final Uri? windowUrl;
   final VoidCallback? onSignedOut;
+  final VoidCallback? onExpired;
   final Future<void> Function() exitApp;
 
   @override
@@ -75,6 +78,7 @@ class ShellScreenState extends State<ShellScreen> implements ShellUi {
   late final ShellController controller;
   late final AppLifecycleListener _lifecycle;
   final _windows = <Route<void>>[];
+
   DateTime? _lastBackAt;
 
   bool get _isWindow => widget.windowUrl != null;
@@ -154,34 +158,59 @@ class ShellScreenState extends State<ShellScreen> implements ShellUi {
       await native.shareFile(file.path, file.name, file.mime);
       return;
     }
+    final epoch = controller.epoch;
+    final sheets = widget.services._fileSheets;
+    final navigator = Navigator.of(context);
+    Route<bool>? currentSheet;
     final share = await showModalBottomSheet<bool>(
       context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text(
-                file.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+      builder: (context) {
+        final route = ModalRoute.of<bool>(context);
+        if (route != null) {
+          currentSheet = route;
+          sheets.add(route);
+        }
+        if (!mounted || !controller.canUseFiles || epoch != controller.epoch) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (route != null && route.isActive && navigator.mounted) {
+              navigator.removeRoute(route);
+            }
+          });
+          return const SizedBox.shrink();
+        }
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(
+                  file.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.download),
-              title: const Text('기기에 저장'),
-              onTap: () => Navigator.of(context).pop(false),
-            ),
-            ListTile(
-              leading: const Icon(Icons.share),
-              title: const Text('다른 앱으로 보내기'),
-              onTap: () => Navigator.of(context).pop(true),
-            ),
-          ],
-        ),
-      ),
+              ListTile(
+                leading: const Icon(Icons.download),
+                title: const Text('기기에 저장'),
+                onTap: () => Navigator.of(context).pop(false),
+              ),
+              ListTile(
+                leading: const Icon(Icons.share),
+                title: const Text('다른 앱으로 보내기'),
+                onTap: () => Navigator.of(context).pop(true),
+              ),
+            ],
+          ),
+        );
+      },
     );
-    if (share == null) return;
+    sheets.remove(currentSheet);
+    if (share == null ||
+        !mounted ||
+        !controller.canUseFiles ||
+        epoch != controller.epoch) {
+      return;
+    }
     if (share) return native.shareFile(file.path, file.name, file.mime);
     if (await native.saveFile(file.path, file.name, file.mime)) {
       showNotice('파일을 저장했습니다.');
@@ -280,6 +309,7 @@ class ShellScreenState extends State<ShellScreen> implements ShellUi {
         services: widget.services,
         windowUrl: url,
         onSignedOut: controller.signOut,
+        onExpired: controller.expireFromWindow,
       ),
     );
     _windows.add(route);
@@ -293,6 +323,11 @@ class ShellScreenState extends State<ShellScreen> implements ShellUi {
   @override
   void closeWindows() {
     if (!mounted) return;
+    final sheets = widget.services._fileSheets;
+    for (final sheet in [...sheets]) {
+      if (sheet.isActive) Navigator.of(context).removeRoute(sheet);
+    }
+    sheets.clear();
     for (final route in [..._windows]) {
       if (route.isActive) Navigator.of(context).removeRoute(route);
     }
@@ -301,6 +336,12 @@ class ShellScreenState extends State<ShellScreen> implements ShellUi {
 
   @override
   void signedOutInWindow() => widget.onSignedOut?.call();
+
+  @override
+  void expiredInWindow() {
+    closeWindows();
+    widget.onExpired?.call();
+  }
 
   // ---- 화면 ----
 

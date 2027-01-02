@@ -31,6 +31,7 @@ const vite = await createVite({
 const { handlers } = await vite.ssrLoadModule("/src/mocks/handlers/index.ts");
 const auth = await vite.ssrLoadModule("/src/mocks/handlers/auth.ts");
 const { applyDemoSeed } = await vite.ssrLoadModule("/src/mocks/demo/apply.ts");
+const billing = await vite.ssrLoadModule("/src/mocks/handlers/billing.ts");
 applyDemoSeed({ storedRole: "OWNER" });
 // 시연 자료는 대표 기준으로 채우지만 로그인 상태의 역할은 바꾸지 않아 여기서 맞춘다.
 const owner = { ...auth.MOCK_ACTIVE_CONTEXT, role: "OWNER" };
@@ -38,6 +39,30 @@ const owner = { ...auth.MOCK_ACTIVE_CONTEXT, role: "OWNER" };
 /** 로그인한 세션. 웹의 모의 응답에는 쿠키가 없어 여기서 확인한다. */
 let session = null;
 let context = null;
+
+/**
+ * 로그인한 대표의 결제 상태를 바꾼다. 웹에서 정상 구매와 출시 프로모션 신청이 모두 열린 상태로 두어,
+ * 앱이 구매를 숨기는 것이 판매가 닫혀 있어서가 아님을 확인한다.
+ */
+function setOwnerBilling(state) {
+  const condition = { active: "ACTIVE", unpaid: "VERIFIED_UNPAID", overdue: "PAYMENT_OVERDUE" }[state];
+  if (!condition) throw new Error("bad state");
+  applyDemoSeed({ storedRole: state === "unpaid" ? "OWNER_UNPAID" : "OWNER" });
+  billing.MOCK_LAUNCH_OFFER.quoteAcceptanceEnabled = state !== "active";
+  if (state === "overdue") {
+    const subscription = billing.billingState.subscription;
+    billing.billingState.subscription = {
+      ...subscription,
+      status: "PAST_DUE_RESTRICTED",
+      pastDueSince: new Date(Date.now() - 10 * 86_400_000).toISOString(),
+      restrictedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+      outstandingAmount: subscription.nextChargeAmount,
+      canRetryPayment: true,
+    };
+  }
+  context = { ...owner, accessCondition: condition };
+  return "ok";
+}
 
 async function readBody(request) {
   const chunks = [];
@@ -88,14 +113,18 @@ async function answerApi(request, response) {
 
 // ---- 시험 기기 조작 ----
 
+const describe = (result) =>
+  `exit=${result.status} signal=${result.signal} error=${result.error?.message ?? ""} ` +
+  `stdout=${String(result.stdout ?? "").slice(0, 2000)} stderr=${String(result.stderr ?? "").slice(0, 2000)}`;
+
 function run(command, args) {
   const result = spawnSync(command, args, { maxBuffer: 64 * 1024 * 1024, timeout: 30_000 });
   if (result.status !== 0) {
-    throw new Error(`${command} ${args[0]}: ${result.stderr ?? result.error}`);
+    throw new Error(`${command} ${args.join(" ")}: ${describe(result)}`);
   }
   return result.stdout;
 }
-const adb = (...args) => run(join(process.env.ANDROID_HOME, "platform-tools", "adb"), args);
+const adb = (...args) => run(join(process.env.ANDROID_HOME, "platform-tools", "adb"), ["-s", "emulator-5554", ...args]);
 const number = (url, name) => {
   const value = Number(url.searchParams.get(name));
   if (!Number.isFinite(value) || value < 0 || value > 10_000) throw new Error(`bad ${name}`);
@@ -119,9 +148,6 @@ function control(url) {
       else run("xcrun", ["simctl", "io", process.env.SIM_UDID, "screenshot", file]);
       return "ok";
     }
-    case "/device/tap":
-      adb("shell", "input", "tap", number(url, "x"), number(url, "y"));
-      return "ok";
     case "/device/tap-point": {
       const target = point;
       point = null;
@@ -131,11 +157,14 @@ function control(url) {
       const y = Math.round(target.y * ratio) + Number(number(url, "top"));
       const detail = JSON.stringify({ tap: [x, y], ratio, ...target });
       console.log(`TAP ${detail}`);
+      if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || x < 0 || y < 0 || x > 10000 || y > 10000) throw new Error("bad target");
       if (!target.hit) throw new Error(`다른 요소가 가리고 있습니다 ${detail}`);
       touch = "";
       adb("shell", "input", "tap", String(x), String(y));
       return detail;
     }
+    case "/device/billing":
+      return setOwnerBilling(url.searchParams.get("state"));
     case "/device/reported":
       return reported;
     case "/device/touched":
@@ -143,13 +172,6 @@ function control(url) {
     case "/device/back":
       adb("shell", "input", "keyevent", "4");
       return "ok";
-    case "/device/kill-web": {
-      // 메모리가 부족할 때처럼 웹 화면 프로세스만 끝낸다. 에뮬레이터 이미지의 su로만 된다.
-      const before = adb("shell", "ps -A -o PID,NAME | grep sandboxed_process").toString();
-      adb("shell", "su 0 pkill -9 -f 'sandboxed_[p]rocess'");
-      console.log(`killed ${before.trim()}`);
-      return "ok";
-    }
     case "/device/focus": {
       const text = adb("shell", "dumpsys", "window").toString();
       return /mCurrentFocus=.*/.exec(text)?.[0] ?? "";
@@ -198,4 +220,4 @@ createServer(async (request, response) => {
     if (!response.headersSent) response.writeHead(500);
     response.end(String(error.message));
   }
-}).listen(PORT, () => console.log(`mock api ready on ${PORT}`));
+}).listen(PORT, "127.0.0.1", () => console.log(`mock api ready on ${PORT}`));

@@ -241,6 +241,10 @@ class WebViewEngine implements ShellEngine {
   @override
   Future<void> close() async {
     await _native.detach(_viewId);
-    if (!_page.dead) await _controller.loadRequest(Uri.parse('about:blank'));
+    // WKWebView는 네이티브에서 탐색을 중지한다. 분리한 화면에 다시
+    // 탐색 요청을 보내면 로그아웃과 웹 저장소 정리가 겹칠 수 있다.
+    if (!_page.dead && _controller.platform is AndroidWebViewController) {
+      await _controller.loadRequest(Uri.parse('about:blank'));
+    }
   }
 }

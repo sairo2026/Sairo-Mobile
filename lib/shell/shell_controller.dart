@@ -30,6 +30,7 @@ abstract class ShellUi {
 
   /// 겹쳐 연 창에서 로그아웃했다. 첫 창에 정리를 맡긴다.
   void signedOutInWindow();
+  void expiredInWindow();
 }
 
 enum ShellPhase { starting, ready, cleaning, cleanupFailed }
@@ -92,6 +93,10 @@ class ShellController extends ChangeNotifier {
   bool _disposed = false;
   bool _sessionSeen = false;
   bool _rebuildPending = false;
+  Future<void>? _expiryCleanup;
+  bool get _expired => _expiryCleanup != null;
+  bool get canUseFiles =>
+      !_disposed && _phase == ShellPhase.ready && !_expired;
   DateTime? _crashedAt;
   DateTime? _paymentUntil;
 
@@ -99,6 +104,9 @@ class ShellController extends ChangeNotifier {
   Uri? _top;
   Uri? _current;
   Uri? _retryTarget;
+
+  /// 정리부터 시작했거나 정리하는 사이에 누른 링크. 정리한 뒤에 연다.
+  Uri? _afterCleanup;
   Completer<Uri>? _loginReached;
 
   Uri get _home => policy.webOrigin.replace(path: '/home');
@@ -123,6 +131,26 @@ class ShellController extends ChangeNotifier {
     _subscriptions
       ..add(native.links.listen(_onLink))
       ..add(push.openedPaths.listen(_onPushPath));
+    // 지난번 로그아웃 정리를 끝내지 못했으면 이전 계정의 자료로 웹을 열지 않고 정리부터 다시 한다.
+    bool unfinished;
+    try {
+      unfinished = await SessionCleaner.isPending();
+    } on Exception {
+      unfinished = false;
+    }
+    if (_disposed) return;
+    if (unfinished) {
+      // 첫 링크를 꺼내야 네이티브가 이후의 링크도 보낸다. 가입 인증처럼 로그인 전에 여는 링크는 정리한 뒤 이어서 연다.
+      Uri? link;
+      try {
+        final first = await native.takeInitialLink();
+        if (first != null) link = policy.resolveLink(first);
+      } on Exception {
+        link = null;
+      }
+      if (_disposed) return;
+      return _signOut(openAfter: link);
+    }
     // 앱이 강제로 끝났을 때 남은 임시 파일부터 지운다.
     try {
       await native.clearTemporaryFiles();
@@ -134,7 +162,9 @@ class ShellController extends ChangeNotifier {
       final link = await native.takeInitialLink();
       if (link != null) target = policy.resolveLink(link);
       if (target == null) {
-        final path = await lastSection.restorePath();
+        final path = await lastSection.restorePath().timeout(
+          const Duration(seconds: 2),
+        );
         if (path != null) target = policy.webOrigin.replace(path: path);
       }
     } on Exception {
@@ -155,8 +185,8 @@ class ShellController extends ChangeNotifier {
     } on Object catch (error) {
       if (!alive()) return;
       // 웹 화면을 만들지 못했다. 다시 시도하면 처음부터 새로 만든다.
-      _retryTarget = url;
       _phase = ShellPhase.ready;
+      _retryTarget = _takeAfterCleanup() ?? url;
       _failure = error is UnsupportedWebView
           ? LoadFailure.unsupported
           : LoadFailure.unknown;
@@ -170,8 +200,10 @@ class ShellController extends ChangeNotifier {
     _engine = created;
     _phase = ShellPhase.ready;
     _failure = null;
+    // 웹 화면을 만드는 사이에 누른 링크까지 여기서 꺼낸다. 남겨 두면 다음 로그아웃 뒤에 엉뚱하게 열린다.
+    final target = _takeAfterCleanup() ?? url;
     notifyListeners();
-    await _load(url);
+    await _load(target);
   }
 
   ShellEngineEvents _events(bool Function() alive) => ShellEngineEvents(
@@ -221,7 +253,9 @@ class ShellController extends ChangeNotifier {
       case NavAction.openApp:
         unawaited(_openApp(url, verdict));
       case NavAction.block:
-        break;
+        if (isMainFrame && Uri.tryParse(url)?.scheme == 'http') {
+          ui.showNotice('보안 연결이 아닌 주소는 열 수 없습니다.');
+        }
     }
     return false;
   }
@@ -280,6 +314,8 @@ class ShellController extends ChangeNotifier {
   }
 
   void _onPageStarted(String url) {
+    // 이전 문서의 FileReader는 더 이상 조각을 보낼 수 없다.
+    unawaited(_quietly(_downloads.discardAll));
     // 막은 주소를 비울 때 쓰는 빈 화면이다. 안내를 그대로 둔다.
     if (url == 'about:blank') return;
     _failure = null;
@@ -317,7 +353,9 @@ class ShellController extends ChangeNotifier {
       unawaited(_switchAccount(uri));
       return;
     }
-    if (!isWindow) unawaited(_quietly(() => lastSection.remember(uri)));
+    if (!isWindow && !_expired) {
+      unawaited(_quietly(() => lastSection.remember(uri)));
+    }
   }
 
   static bool _isEntryPath(Uri uri) {
@@ -343,10 +381,12 @@ class ShellController extends ChangeNotifier {
     final last = _crashedAt;
     final now = _now();
     _crashedAt = now;
+    // 앞선 안내가 남아 있으면 그사이 누른 링크를 따로 열어 이 복구와 겹친다. 먼저 지우고 링크는 맡아 둔다.
+    _failure = null;
     await _retire(_engine);
     if (_disposed) return;
     if (last != null && now.difference(last) < const Duration(minutes: 1)) {
-      _retryTarget = target;
+      _retryTarget = _takeAfterCleanup() ?? target;
       _failure = LoadFailure.crashed;
       notifyListeners();
       return;
@@ -366,6 +406,7 @@ class ShellController extends ChangeNotifier {
   Future<bool> goBack() async {
     final engine = _engine;
     if (engine == null || _phase != ShellPhase.ready) return false;
+    if (_expired && externalHost == null) return false;
     if (_failure == null && externalHost == null && _current != null) {
       try {
         if (await engine.evaluateFlag(
@@ -386,10 +427,22 @@ class ShellController extends ChangeNotifier {
 
   void _onLink(String url) {
     final target = policy.resolveLink(url);
-    if (target != null) _navigateFromOutside(target);
+    if (target == null) return;
+    if (_phase == ShellPhase.cleaning || _phase == ShellPhase.cleanupFailed) {
+      _afterCleanup = target;
+      return;
+    }
+    _navigateFromOutside(target);
+  }
+
+  Uri? _takeAfterCleanup() {
+    final target = _afterCleanup;
+    _afterCleanup = null;
+    return target;
   }
 
   void _onPushPath(String path) {
+    if (_expired) return;
     final target = policy.resolvePushPath(path);
     if (target != null) _navigateFromOutside(target);
   }
@@ -397,12 +450,20 @@ class ShellController extends ChangeNotifier {
   void _navigateFromOutside(Uri target) {
     if (_phase != ShellPhase.ready) return;
     ui.closeWindows();
+    final failed = _failure != null;
+    if (_engine == null && !failed) {
+      // 웹 화면을 새로 만드는 중이다. 다 만들면 이 주소를 연다.
+      _afterCleanup = target;
+      return;
+    }
     _failure = null;
-    unawaited(_load(target));
+    notifyListeners();
+    // 웹 화면을 만들지 못한 안내에서 누른 링크는 다시 시도할 때처럼 처음부터 새로 만든다.
+    unawaited(_engine == null ? _open(target) : _load(target));
   }
 
   Future<void> onPaused() async {
-    if (!isWindow && _phase == ShellPhase.ready) {
+    if (!isWindow && !_expired && _phase == ShellPhase.ready) {
       await _quietly(lastSection.touch);
     }
   }
@@ -416,6 +477,9 @@ class ShellController extends ChangeNotifier {
       isMainFrame: raw.isMainFrame,
       webOrigin: policy.webOrigin,
     );
+    if (!canUseFiles && (message is DownloadMessage || message is PrintPage)) {
+      return;
+    }
     switch (message) {
       case null:
         return;
@@ -423,6 +487,15 @@ class ShellController extends ChangeNotifier {
         if (message.hasPrincipal) _sessionSeen = true;
       case SessionSignedIn():
         _onSignedIn();
+      case SessionConfirmed():
+        // 일반 접근 재조회는 로그인 전환이 아니다. 만료를 기억한 주 창만 복구한다.
+        if (!isWindow && _expired) _onSignedIn();
+      case SessionExpired():
+        if (isWindow) {
+          ui.expiredInWindow();
+        } else {
+          _expire();
+        }
       case SessionSignedOut():
         // 겹쳐 연 창과 첫 창이 같은 알림을 받을 수 있다. 정리는 첫 창이 한 번만 한다.
         isWindow ? ui.signedOutInWindow() : signOut();
@@ -433,6 +506,9 @@ class ShellController extends ChangeNotifier {
       case OpenAppSettings():
         unawaited(_quietly(native.openSettings));
       case DownloadFailed():
+        unawaited(_quietly(() async {
+          await _downloads.accept(message);
+        }));
         ui.showNotice(
           message.tooLarge
               ? '50MB를 넘는 파일은 앱에서 받을 수 없습니다. PC 웹에서 받아 주세요.'
@@ -464,15 +540,18 @@ class ShellController extends ChangeNotifier {
   // ---- 파일 ----
 
   Future<void> _receive(DownloadMessage message) async {
+    final epoch = _epoch;
+    bool current() => canUseFiles && epoch == _epoch;
     try {
       final file = await _downloads.accept(message);
-      if (file != null && !_disposed) await ui.showFile(file);
+      if (file != null && current()) await ui.showFile(file);
     } on Exception {
-      if (!_disposed) ui.showNotice('파일을 받지 못했습니다. 잠시 후 다시 시도해 주세요.');
+      if (current()) ui.showNotice('파일을 받지 못했습니다. 잠시 후 다시 시도해 주세요.');
     }
   }
 
   void _onDownload(DownloadRequest request) {
+    if (!canUseFiles) return;
     if (request.url.startsWith('blob:') || policy.isWebOriginText(request.url)) {
       // 쿠키를 앱으로 꺼내지 않고 웹 화면이 직접 받아 넘기게 한다.
       unawaited(
@@ -491,17 +570,61 @@ class ShellController extends ChangeNotifier {
   }
 
   Future<List<String>> _pickFiles(FilePickRequest request) async {
+    if (!canUseFiles) return const [];
+    final epoch = _epoch;
     try {
-      return await native.pickFiles(request);
+      final picked = await native.pickFiles(request);
+      if (!canUseFiles || epoch != _epoch) return const [];
+      return picked;
     } on Exception {
-      ui.showNotice('파일 선택 창을 열지 못했습니다.');
+      if (canUseFiles && epoch == _epoch) ui.showNotice('파일 선택 창을 열지 못했습니다.');
       return const [];
     }
   }
 
   // ---- 세션 ----
 
+  /// 승인된 회원 문서의 만료 판정만 처리한다. 로그인 주소와 개별 HTTP 오류는 근거가 아니다.
+  void _expire() {
+    if (_disposed || _expired || _phase != ShellPhase.ready) return;
+    _sessionSeen = true;
+    _rebuildPending = false;
+    _paymentUntil = null;
+    _expiryCleanup = _clearExpiredResources();
+    ui.closeWindows();
+  }
+
+  Future<void> _clearExpiredResources() async {
+    await _quietly(_downloads.discardAll);
+    // 쿠키와 웹 저장소는 남겨 만료 안내와 재인증 후 복귀 정보를 유지한다.
+    final failed = await cleaner.switchAccount();
+    if (failed.isNotEmpty && !_disposed && _phase == ShellPhase.ready) {
+      ui.showNotice('이전 작업 자료를 모두 정리하지 못했습니다. 로그인할 때 다시 정리합니다.');
+    }
+  }
+
+  /// 겹친 창에서만 만료를 감지하면 부모의 예전 화면을 노출하지 않는다.
+  void expireFromWindow() {
+    if (_disposed || _phase != ShellPhase.ready) return;
+    if (_expired) {
+      ui.closeWindows();
+      return;
+    }
+    _expire();
+    _phase = ShellPhase.cleaning;
+    notifyListeners();
+    unawaited(_reopenAtLogin());
+  }
+
+  Future<void> _reopenAtLogin() async {
+    await _retire(_engine);
+    await _expiryCleanup;
+    if (!_disposed) await _open(_login);
+  }
+
   void _onSignedIn() {
+    // 같은 재인증의 명시적 로그인과 서버 확인이 함께 와도 한 번만 교체한다.
+    if (_phase != ShellPhase.ready || (_expired && _rebuildPending)) return;
     final switched = _sessionSeen;
     _sessionSeen = true;
     if (!switched || isWindow) return;
@@ -518,14 +641,16 @@ class ShellController extends ChangeNotifier {
     if (_phase != ShellPhase.ready) return;
     _phase = ShellPhase.cleaning;
     notifyListeners();
+    unawaited(SessionCleaner.markPending());
     ui.closeWindows();
     final old = _engine;
     await _quietly(() async => old?.clearHttpCache());
     await _retire(old);
-    await _quietly(_downloads.discardAll);
+    if (_expired) await _expiryCleanup;
     final failed = await cleaner.switchAccount();
     if (_disposed) return;
     if (failed.isNotEmpty) return _cleanupFailed();
+    _expiryCleanup = null;
     await _open(target);
   }
 
@@ -533,10 +658,12 @@ class ShellController extends ChangeNotifier {
     if (_phase == ShellPhase.ready) unawaited(_signOut());
   }
 
-  Future<void> _signOut() async {
+  Future<void> _signOut({Uri? openAfter}) async {
     _phase = ShellPhase.cleaning;
     _failure = null;
+    _afterCleanup = openAfter ?? _afterCleanup;
     notifyListeners();
+    unawaited(SessionCleaner.markPending());
     ui.closeWindows();
     // 웹이 로그인 화면으로 옮기며 붙인 안내(탈퇴 완료 등)를 살린다.
     final current = _current;
@@ -549,11 +676,12 @@ class ShellController extends ChangeNotifier {
       _loginReached = null;
     }
     await _retire(_engine);
-    await _quietly(_downloads.discardAll);
+    if (_expired) await _expiryCleanup;
     final failed = await cleaner.signOut();
     if (_disposed) return;
     if (failed.isNotEmpty) return _cleanupFailed();
     _sessionSeen = false;
+    _expiryCleanup = null;
     _rebuildPending = false;
     await _open(target);
   }
@@ -570,6 +698,7 @@ class ShellController extends ChangeNotifier {
     _current = null;
     notifyListeners();
     await _quietly(() async => old?.close());
+    await _quietly(_downloads.discardAll);
   }
 
   Future<void> _quietly(Future<void> Function() run) async {

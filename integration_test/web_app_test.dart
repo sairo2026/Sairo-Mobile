@@ -3,12 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sairo_mobile/main.dart' as app;
 import 'package:sairo_mobile/shell/app_environment.dart';
 import 'package:sairo_mobile/shell/shell_controller.dart';
 import 'package:sairo_mobile/shell/shell_screen.dart';
+
+import 'billing_checks.dart';
 
 /// 실제 사이로 웹(Sairo-FE의 고정 커밋)을 앱으로 열어 주요 화면을 확인한다.
 /// 웹과 모의 서버는 CI 러너 안에서만 돈다(tool/web_mock_server.mjs). 합성 계정과 자료만 쓴다.
@@ -27,22 +30,48 @@ void main() {
       .controller;
 
   Future<bool> js(String script) async =>
-      await controller().engine?.evaluateFlag(script) ?? false;
-  Future<void> run(String script) => controller().engine!.evaluate(script);
+      await controller().engine?.evaluateFlag(script).timeout(
+        const Duration(seconds: 8),
+      ) ??
+      false;
+  Future<void> run(String script) => controller()
+      .engine!
+      .evaluate(script)
+      .timeout(const Duration(seconds: 15));
 
   Future<String> device(String action, [Map<String, String>? query]) async {
-    final client = HttpClient();
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
     try {
-      final request = await client.getUrl(
-        _device.replace(path: '/device/$action', queryParameters: query),
+      final request = await client
+          .getUrl(_device.replace(path: '/device/$action', queryParameters: query))
+          .timeout(const Duration(seconds: 15));
+      final response = await request.close().timeout(const Duration(seconds: 40));
+      final body = await utf8.decodeStream(response).timeout(
+        const Duration(seconds: 15),
       );
-      final response = await request.close();
-      final body = await utf8.decodeStream(response);
-      if (response.statusCode != 200) fail('device/$action: $body');
+      if (response.statusCode != 200) fail('device/$action failed');
       return body;
     } finally {
-      client.close();
+      client.close(force: true);
     }
+  }
+
+  /// 맨 앞 창의 종류. 앱 자신의 응답 없음 창에도 앱 이름이 들어 있으므로 먼저 가른다.
+  Future<String> frontWindow() async {
+    final focus = await device('focus');
+    if (RegExp('Application (Not Responding|Error)').hasMatch(focus)) {
+      if (focus.contains('agency.sairo.sairo_mobile')) return 'app-stopped';
+      return focus.contains('com.android.systemui')
+          ? 'system-ui-stopped'
+          : 'other-stopped';
+    }
+    if (focus.contains('agency.sairo.sairo_mobile')) return 'app';
+    if (!focus.contains('mCurrentFocus=Window')) return 'none';
+    if (RegExp('[Ll]auncher').hasMatch(focus)) return 'launcher';
+    if (focus.contains('permissioncontroller')) return 'permission';
+    return RegExp('NotificationShade|StatusBar|Keyguard').hasMatch(focus)
+        ? 'shade'
+        : 'other';
   }
 
   Future<void> pause([int milliseconds = 500]) =>
@@ -121,20 +150,60 @@ void main() {
       '{block:"center",inline:"center",behavior:"instant"})',
     );
     await pause(600);
+    // 목록의 행은 행 전체를 덮는 링크 위에 전화 단추 등이 따로 놓인다. 가운데부터 가까운 순서로
+    // 대상이 맨 위에 있는 자리를 찾는다. 손가락이 조금 어긋나도 같은 대상이도록 둘레도 확인한다.
     await run(
       '(function(){var e=$element,r=e.getBoundingClientRect(),'
-      'x=(r.left+r.right)/2,y=(r.top+r.bottom)/2,'
-      'h=document.elementFromPoint(x,y);'
+      'l=Math.max(r.left,0),t=Math.max(r.top,0),'
+      'w=Math.min(r.right,innerWidth),b=Math.min(r.bottom,innerHeight),'
+      'x=(l+w)/2,y=(t+b)/2,h=document.elementFromPoint(x,y);'
+      'function top(px,py){return [[0,0],[-4,0],[4,0],[0,-4],[0,4]].every('
+      'function(d){var n=document.elementFromPoint(px+d[0],py+d[1]);'
+      'return !!n&&e.contains(n)&&!n.closest("a[href^=tel],a[href^=mailto]")})}'
+      'var spots=[[x,y]];'
+      'for(var i=l+4;i<=w-4;i+=8)for(var j=t+4;j<=b-4;j+=8)spots.push([i,j]);'
+      'spots.sort(function(p,q){return Math.hypot(p[0]-x,p[1]-y)'
+      '-Math.hypot(q[0]-x,q[1]-y)});'
+      'var spot=spots.find(function(p){return top(p[0],p[1])});'
       'function name(n){return n?n.tagName+" "+(n.getAttribute("href")||"")'
       '+" "+(n.textContent||"").trim().slice(0,30):"none"}'
       'function send(path,value){fetch(path,{method:"POST",keepalive:true,'
       'body:JSON.stringify(value)})}'
+      'window.tapWait=true;'
       'addEventListener("pointerdown",function(t){send("/api/__touch",'
       '{x:Math.round(t.clientX),y:Math.round(t.clientY),on:name(t.target),'
-      'trusted:t.isTrusted})},{capture:true,once:true});'
-      'send("/api/__point",{x:x,y:y,'
-      'hit:!!h&&(e.contains(h)||h.contains(e)),want:name(e),found:name(h),'
+      'trusted:t.isTrusted,matched:e.contains(t.target)})},{capture:true,once:true});'
+      'send("/api/__point",{x:spot?spot[0]:x,y:spot?spot[1]:y,hit:!!spot,'
+      'want:name(e),atCenter:name(h),rect:[r.left,r.top,r.right,r.bottom],'
       'href:location.href,page:[innerWidth,innerHeight,devicePixelRatio]})})()',
+    );
+    // 시스템 창이 앞에 있으면 터치가 웹에 닿지 않는다. 터치가 사라진 경우와 구분해 알린다.
+    // 앱 창을 가린 것이 무엇인지에 따라 앱의 문제인지 기기의 문제인지가 갈린다. 창 이름은 그대로 남기지 않는다.
+    var front = await frontWindow();
+    for (var i = 0; front != 'app' && i < 40; i++) {
+      await pause();
+      front = await frontWindow();
+    }
+    if (front != 'app') {
+      await until(
+        switch (front) {
+          'app-stopped' => '누르기 전 맨 앞 창: 이 앱의 응답 없음 또는 중단 창',
+          'system-ui-stopped' => '누르기 전 맨 앞 창: 시스템 화면의 응답 없음 또는 중단 창',
+          'other-stopped' => '누르기 전 맨 앞 창: 다른 앱의 응답 없음 또는 중단 창',
+          'launcher' => '누르기 전 맨 앞 창: 기기 홈 화면',
+          'permission' => '누르기 전 맨 앞 창: 권한 요청 창',
+          'shade' => '누르기 전 맨 앞 창: 알림 창 또는 잠금 화면',
+          'none' => '누르기 전 맨 앞 창: 없음',
+          _ => '누르기 전 맨 앞 창: 그 밖의 창',
+        },
+        () => false,
+        seconds: 1,
+      );
+    }
+    await until(
+      '누르기 직전에도 같은 웹 화면',
+      () => js('window.tapWait === true'),
+      seconds: 3,
     );
     final view = tester.view;
     lastPress = await device('tap-point', {
@@ -143,11 +212,34 @@ void main() {
     });
     // 화면이 넘어가지 않을 때 터치가 닿지 않은 것인지 웹이 반응하지 않은 것인지 가른다.
     var touch = '';
-    await until('터치가 웹 화면에 전달됨', () async {
+    var samePage = true;
+    final limit = DateTime.now().add(const Duration(seconds: 10));
+    while (touch.isEmpty && samePage && DateTime.now().isBefore(limit)) {
+      await pause(200);
       touch = await device('touched');
-      return touch.isNotEmpty;
-    }, seconds: 10);
+      if (touch.isEmpty) {
+        try {
+          samePage = await js('window.tapWait === true');
+        } on Exception {
+          // 화면이 바뀌는 중에는 스크립트를 실행할 수 없다. 다시 확인한다.
+        }
+      }
+    }
+    if (touch.isEmpty && !samePage) {
+      // 눌러서 바로 화면이 넘어간 경우에는 터치 기록이 조금 늦게 도착할 수 있다.
+      await until('누른 뒤 웹 화면이 바뀌었지만 터치 기록이 없음', () async {
+        touch = await device('touched');
+        return touch.isNotEmpty;
+      }, seconds: 5);
+    }
+    if (touch.isEmpty && tester.view.viewInsets.bottom > 0) {
+      await until('키보드가 열려 있어 터치가 닿지 않음', () => false, seconds: 1);
+    }
+    await until('터치가 웹 화면에 전달됨', () => touch.isNotEmpty, seconds: 1);
     lastPress = '$lastPress, 웹이 받은 터치 $touch';
+    final actual = jsonDecode(touch) as Map<String, dynamic>;
+    expect(actual['trusted'], isTrue, reason: lastPress);
+    expect(actual['matched'], isTrue, reason: lastPress);
   }
 
   /// Android는 기기의 뒤로 가기 단추를, iOS는 가장자리 밀기가 부르는 처리를 쓴다.
@@ -159,14 +251,33 @@ void main() {
     }
   }
 
-  /// 화면에 있는 링크를 누른다. 없으면 웹의 화면 이동을 쓴다.
+  /// 모바일에는 같은 주소의 숨겨진 데스크톱 링크도 있다. 하단 메뉴만 누르고
+  /// 구독 화면으로 갈 때는 사용자가 보는 더보기와 관리 메뉴를 차례로 연다.
   Future<void> goTo(String path) async {
-    final link = 'document.querySelector(\'a[href="$path"]\')';
-    if (await js('!!$link')) {
-      await press(link);
-    } else {
-      await run('window.next.router.push("$path")');
+    String visible(String selector) =>
+        'Array.from(document.querySelectorAll(${jsonEncode(selector)}))'
+        '.find((e)=>e.getClientRects().length&&e.offsetWidth&&e.offsetHeight'
+        '&&getComputedStyle(e).visibility==="visible")';
+
+    const tabs = 'nav[data-mobile-tab-bar="shown"]';
+    const sheet = '[role="dialog"][aria-modal="true"]';
+    const details = '$sheet details';
+    final inMenu = path == '/billing';
+    if (inMenu) {
+      final more = visible('$tabs button[aria-haspopup="dialog"]');
+      await until('하단 더보기', () => js('!!($more)'));
+      await press(more);
+      final summary = visible('$details > summary');
+      await until('관리 메뉴', () => js('!!($summary)'));
+      if (!await js('($summary).parentElement.open')) {
+        await press(summary);
+      }
+      await until('관리 메뉴 펼침', () => js('($summary).parentElement.open'));
     }
+    final menu = inMenu ? '$details nav' : tabs;
+    final link = visible('$menu a[href="$path"]');
+    await until('보이는 업무 메뉴', () => js('!!($link)'));
+    await press(link);
     await settled(path);
   }
 
@@ -234,7 +345,11 @@ void main() {
           '||!!document.querySelector("nav[aria-label=\'주요 메뉴\']"))',
         ),
       );
-      if (!await js('location.pathname === "/login"')) return;
+      if (!await js('location.pathname === "/login"')) {
+        // 세션이 남아 있으면 마지막 메뉴가 바로 열린다. 사용자가 누를 수 있게 다 열린 뒤에 이어 간다.
+        await settled('/[a-z/-]+');
+        return;
+      }
     }
     await until('로그인 화면', () => js('location.pathname === "/login"'));
     await settled('/login');
@@ -255,6 +370,14 @@ void main() {
     await until('로그인', () => js('!location.pathname.startsWith("/login")'));
   }
 
+  Future<void> verifyBillingAccess(String route) async {
+    final visible = route == '/billing/card'
+        ? cardDetailsVisible
+        : subscriptionRightsVisible;
+    await until('앱 이용 내역과 지원 경로', () => js(visible));
+    expect(await js(purchaseActionsAbsent), isTrue);
+  }
+
   testWidgets('합성 계정으로 로그인해 주요 업무 화면을 쓰고 로그아웃한다', (t) async {
     tester = t;
     await device('font', {'scale': '1'});
@@ -262,7 +385,16 @@ void main() {
 
     await until('로그인 화면', () => js('location.pathname === "/login"'));
     await settled('/login');
-    expect(await js('window.__SAIRO_APP__.shell === 1'), isTrue);
+    final platform = Platform.isIOS ? 'ios' : 'android';
+    expect(
+      await js(
+        '(function(){var a=window.__SAIRO_APP__;'
+        'return !!a && Object.isFrozen(a) && a.shell===1 && a.version.length>0'
+        '&& a.platform==="$platform" && navigator.userAgent.endsWith('
+        '"SairoApp/"+a.version+" ("+a.platform+"; shell/1)")})()',
+      ),
+      isTrue,
+    );
     await fitsWidth('login');
     await shot('01-login');
     await signIn();
@@ -297,6 +429,7 @@ void main() {
 
     await goTo('/billing');
     await until('구독 상태', () => js('/구독/.test(document.body.innerText)'));
+    await verifyBillingAccess('/billing');
     await fitsWidth('billing');
     await shot('09-billing');
 
@@ -317,6 +450,32 @@ void main() {
     await until('세로 화면', () => js('innerWidth < innerHeight'));
     await pause(1000);
 
+    // 저장해 둔 구매 링크를 열어도 내역과 지원만 제공해야 한다.
+    for (final route in savedBillingRoutes) {
+      await controller().engine!.load(Uri.parse('$_webOrigin$route'));
+      await settled(route);
+      await verifyBillingAccess(route);
+    }
+
+    // 웹에서 첫 결제와 미납 재결제를 할 수 있는 대표도 앱에서는 구매 단추를 볼 수 없어야 한다.
+    for (final (state, label) in const [
+      ('unpaid', '결제 전'),
+      ('overdue', '미납 제한'),
+    ]) {
+      await device('billing', {'state': state});
+      for (final route in const ['/billing', ...savedBillingRoutes]) {
+        await controller().engine!.load(Uri.parse('$_webOrigin$route'));
+        await settled(route);
+        await verifyBillingAccess(route);
+        if (route != '/billing') continue;
+        await until('구독 상태 $label', () => js('document.body.innerText.includes("$label")'));
+        expect(await js(purchaseOpenOnServer), isTrue);
+        expect(await js(purchaseActionsAbsent), isTrue);
+        await fitsWidth('billing-$state');
+        await shot('billing-$state');
+      }
+    }
+    await device('billing', {'state': 'active'});
     // 매물 사진 파일 선택 창
     await run('window.next.router.push("/properties/new")');
     await settled('/properties/new');
@@ -337,8 +496,7 @@ void main() {
       await device('back');
       await until(
         '앱으로 복귀',
-        () async =>
-            (await device('focus')).contains('agency.sairo.sairo_mobile'),
+        () async => await frontWindow() == 'app',
       );
     } else {
       await run('$input.closest("label").scrollIntoView({block:"center"})');
@@ -381,20 +539,44 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 12)));
 
   testWidgets(
-    'Android 웹 화면 프로세스가 꺼져도 앱은 살아 있고 보던 화면을 다시 연다',
+    Platform.isAndroid
+        ? 'Android 웹 화면 프로세스가 꺼져도 앱은 살아 있고 보던 화면을 다시 연다'
+        : 'iOS에서 앱 화면을 다시 만들면 로그인과 마지막 메뉴를 복원한다',
     (t) async {
       tester = t;
       await start();
       await signIn(keepSession: true);
       await goTo('/properties');
       final epoch = controller().epoch;
-      await device('kill-web');
-      await until('새 화면', () => controller().epoch > epoch);
+      final previous = controller().engine;
+      if (Platform.isIOS) {
+        // WKWebView를 새로 만든다. 실제 기기의 프로세스 강제 종료와는 구분한다.
+        await run('window.previousView = true');
+        await controller().onPaused();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await pause();
+        await start();
+        await settled('/properties');
+        expect(identical(controller().engine, previous), isFalse);
+        expect(await js('window.previousView !== true'), isTrue);
+        expect(controller().failure, isNull);
+        await shot('13-after-view-reopen');
+        return;
+      }
+      expect(Platform.isAndroid, isTrue);
+      const probe = MethodChannel('agency.sairo.shell.test');
+      expect(await probe.invokeMethod<bool>('terminateLocalRenderer'), isTrue);
+      await until(
+        '새 화면',
+        () =>
+            controller().epoch > epoch &&
+            controller().engine != null &&
+            !identical(controller().engine, previous),
+      );
       await settled('/properties');
       expect(controller().failure, isNull);
       await shot('13-after-process-kill');
     },
-    skip: !Platform.isAndroid,
     timeout: const Timeout(Duration(minutes: 5)),
   );
 
@@ -408,11 +590,14 @@ void main() {
     await goTo('/home');
     if (Platform.isIOS) {
       await run('localStorage.setItem("sairo-text-size", "xlarge")');
+      // 같은 주소를 다시 열므로 이전 문서가 잠시 그대로 보인다. 새 문서가 열린 뒤에 확인한다.
+      await run('window.previousPage = true');
       await controller().engine!.load(Uri.parse('$_webOrigin/home'));
+      await until('다시 연 화면', () => js('window.previousPage !== true'));
       await settled('/home');
-      expect(
-        await js('document.documentElement.dataset.textSize === "xlarge"'),
-        isTrue,
+      await until(
+        '큰 글자 설정',
+        () => js('document.documentElement.dataset.textSize === "xlarge"'),
       );
     }
     await fitsWidth('large-home');

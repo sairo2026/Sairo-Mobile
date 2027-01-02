@@ -59,6 +59,10 @@ sealed class BridgeMessage {
         final known = args['hasPrincipal'];
         if (!only({'hasPrincipal'}) || known is! bool) return null;
         return PageReady(hasPrincipal: known);
+      case 'session.confirmed':
+        return args.isEmpty ? const SessionConfirmed() : null;
+      case 'session.expired':
+        return args.isEmpty ? const SessionExpired() : null;
       case 'session':
         final type = text('type', 16);
         if (!only({'type'})) return null;
@@ -105,8 +109,12 @@ sealed class BridgeMessage {
         return DownloadEnd(fileId);
       case 'download.error':
         final reason = text('reason', 32);
-        if (!only({'reason'}) || reason == null) return null;
-        return DownloadFailed(tooLarge: reason == 'tooLarge');
+        if (reason == null) return null;
+        final fileId = id();
+        if (!only({'reason'}) && (!only({'reason', 'id'}) || fileId == null)) {
+          return null;
+        }
+        return DownloadFailed(tooLarge: reason == 'tooLarge', id: fileId);
       default:
         return null;
     }
@@ -122,6 +130,14 @@ class PageReady extends BridgeMessage {
 
 class SessionSignedIn extends BridgeMessage {
   const SessionSignedIn();
+}
+
+class SessionConfirmed extends BridgeMessage {
+  const SessionConfirmed();
+}
+
+class SessionExpired extends BridgeMessage {
+  const SessionExpired();
 }
 
 class SessionSignedOut extends BridgeMessage {
@@ -166,6 +182,7 @@ class DownloadEnd extends DownloadMessage {
 }
 
 class DownloadFailed extends DownloadMessage {
-  const DownloadFailed({required this.tooLarge});
+  const DownloadFailed({required this.tooLarge, this.id});
+  final String? id;
   final bool tooLarge;
 }

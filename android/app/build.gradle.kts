@@ -18,6 +18,8 @@ val releaseReady = hasReleaseKey && signingStore?.isFile == true &&
     !signingStore?.name.equals("debug.keystore", ignoreCase = true) &&
     !releaseKeys.getProperty("keyAlias").equals("androiddebugkey", ignoreCase = true)
 
+val unsignedRelease = providers.gradleProperty("sairoUnsignedRelease").orNull == "true"
+
 android {
     namespace = "agency.sairo.sairo_mobile"
     compileSdk = flutter.compileSdkVersion
@@ -68,7 +70,7 @@ android {
             versionNameSuffix = "-internal"
             manifestPlaceholders["appLabel"] = "사이로 시험"
             // 릴리스 형태의 시험 설치본에는 기기마다 생기는 디버그 서명만 쓴다. 스토어에 올릴 수 없다.
-            signingConfig = signingConfigs.getByName("debug")
+            if (!unsignedRelease) signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -82,7 +84,6 @@ android {
 
 // Fail before release packaging instead of producing a debug-signed release.
 // CI may pass -PsairoUnsignedRelease=true to compile an unsigned bundle that no store accepts.
-val unsignedRelease = providers.gradleProperty("sairoUnsignedRelease").orNull == "true"
 tasks.matching { it.name == "preProductionReleaseBuild" }.configureEach {
     val ready = releaseReady || unsignedRelease
     doFirst {

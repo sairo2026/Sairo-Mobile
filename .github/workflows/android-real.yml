@@ -1,0 +1,102 @@
+name: Android WebView with isolated API
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-real.yml'
+      - '.github/workflows/ci.yml'
+      - 'lib/**'
+      - 'android/**'
+      - 'pubspec.*'
+      - 'integration_test/android_real_test.dart'
+      - 'integration_test/billing_checks.dart'
+      - 'tool/android_real_*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-real-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  android-real:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      WEB_COMMIT: 4f08406b6e51636b0d459c87ec7507009842515f
+      LAUNCH_BE_REF: 6b1874d709e0b98b48f36f21bfaef8125a47dc3c
+      NEXT_PUBLIC_API_MOCKING: disabled
+      API_PROXY_TARGET: http://127.0.0.1:8080
+      E2E_ROUTINE_OPS_WITHOUT_STEP_UP: '1'
+      NEXT_TELEMETRY_DISABLED: '1'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4
+        with:
+          channel: stable
+          flutter-version: 3.50.4
+          cache: false
+      - name: Prepare the hosted emulator
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          docker info > /dev/null 2>&1
+      - name: Compile only the internal Android trial
+        run: |
+          test ! -e android/key.properties
+          bash tool/android_real_tls.sh > "$RUNNER_TEMP/tls-setup.log" 2>&1
+          flutter pub get --enforce-lockfile > "$RUNNER_TEMP/dependencies.log" 2>&1
+          flutter build apk --debug --flavor internal --target-platform android-x64 --target integration_test/android_real_test.dart > "$RUNNER_TEMP/internal-build.log" 2>&1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: sairo2026/Sairo-FE
+          ref: ${{ env.WEB_COMMIT }}
+          path: frontend
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: sairo2026/Sairo-BE
+          ref: ${{ env.LAUNCH_BE_REF }}
+          path: backend
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78
+        with:
+          distribution: temurin
+          java-version: "21.0.13.1+2"
+      - name: Verify pinned sources and compile the app without API mocking
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$WEB_COMMIT"
+          test "$(git -C ../backend rev-parse HEAD)" = "$LAUNCH_BE_REF"
+          grep -Fqx "  WEB_COMMIT: $WEB_COMMIT" ../.github/workflows/ci.yml
+          test "$API_PROXY_TARGET" = http://127.0.0.1:8080
+          test "$NEXT_PUBLIC_API_MOCKING" = disabled
+          npm ci --no-audit --no-fund > "$RUNNER_TEMP/web-install.log" 2>&1
+          npx playwright install --with-deps chromium > "$RUNNER_TEMP/browser-install.log" 2>&1
+          npm run build > "$RUNNER_TEMP/pinned-build.log" 2>&1
+          test -s .next/BUILD_ID
+      - name: Exercise the Android shell against the disposable Spring API
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tool/android_real_trial.sh
+      - name: Require a complete real API journey
+        run: |
+          test "$(cat "$RUNNER_TEMP/android-real-ok")" = "$WEB_COMMIT $LAUNCH_BE_REF"

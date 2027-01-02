@@ -71,8 +71,8 @@ function (config) {
   var CHUNK = 240000;
   var serial = 0;
 
-  function fail(reason) {
-    post('download.error', { reason: reason });
+  function fail(reason, id) {
+    post('download.error', id ? { reason: reason, id: id } : { reason: reason });
   }
   function send(blob, name) {
     if (blob.size > config.maxBytes) return fail('tooLarge');
@@ -92,7 +92,7 @@ function (config) {
         return;
       }
       var reader = new FileReader();
-      reader.onerror = function () { fail('read'); };
+      reader.onerror = reader.onabort = function () { fail('read', id); };
       reader.onload = function () {
         var text = String(reader.result);
         post('download.chunk', { id: id, seq: seq, data: text.slice(text.indexOf(',') + 1) });
@@ -100,9 +100,41 @@ function (config) {
         offset += CHUNK;
         next();
       };
-      reader.readAsDataURL(blob.slice(offset, offset + CHUNK));
+      try { reader.readAsDataURL(blob.slice(offset, offset + CHUNK)); }
+      catch (e) { fail('read', id); }
     }
     next();
+  }
+  // Content-Length가 없거나 압축된 응답도 크기 한도를 읽는 중에 적용한다.
+  async function sendResponse(response, name) {
+    var length = response.headers.get('content-length');
+    if (Number(length) > config.maxBytes) {
+      fail('tooLarge');
+      if (response.body) await response.body.cancel().catch(function () {});
+      return;
+    }
+    if (!response.body || !response.body.getReader) {
+      if (length === null || response.headers.has('content-encoding')) return fail('read');
+      return send(await response.blob(), name);
+    }
+    var reader = response.body.getReader();
+    var parts = [], total = 0;
+    try {
+      for (;;) {
+        var chunk = await reader.read();
+        if (chunk.done) break;
+        total += chunk.value.byteLength;
+        if (total > config.maxBytes) {
+          fail('tooLarge');
+          await reader.cancel().catch(function () {});
+          return;
+        }
+        parts.push(chunk.value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    send(new Blob(parts, { type: response.headers.get('content-type') || '' }), name);
   }
   function fromDataUrl(url) {
     var comma = url.indexOf(',');
@@ -145,7 +177,7 @@ function (config) {
           if (!response.ok) throw new Error('status');
           var fileName = name || nameFrom(response.headers.get('content-disposition')) ||
             decodeURIComponent(url.pathname.split('/').pop() || '');
-          return response.blob().then(function (blob) { send(blob, fileName); });
+          return sendResponse(response, fileName);
         })
         .catch(function () { fail('network'); });
       return true;
@@ -216,12 +248,96 @@ function (config) {
     return true;
   }
 
-  // 웹이 다른 탭에 알리는 로그인·로그아웃 신호를 같이 듣는다. 계정 정보는 들어 있지 않다.
-  if (typeof BroadcastChannel !== 'undefined') {
-    new BroadcastChannel('sairo-session').onmessage = function (event) {
-      var type = event.data && event.data.type;
-      if (type === 'signed-in' || type === 'signed-out') post('session', { type: type });
-    };
+  // 현재 문서가 바로 닫히면 다른 문서의 비동기 수신을 기다릴 수 없다.
+  var sessionChannelName = 'sairo-session';
+  var sessionStorageKey = 'sairo:session-change';
+  var storageOnlyKey = sessionStorageKey + ':storage-only';
+  var receiverReady = false;
+  function acceptedSessionKey(key) {
+    // 보낸 창이 채널 전송에 성공해도 받는 창이 채널을 열지 못한 경우가 있다.
+    return key === sessionStorageKey || (!receiverReady && key === storageOnlyKey);
+  }
+  var sentLogout = false;
+  var localChange = null;
+  function sessionEvent(message) {
+    if (!message || message.scope !== 'member' || sentLogout) return false;
+    if (message.type === 'signed-out') {
+      sentLogout = post('session', { type: 'signed-out' });
+      return sentLogout;
+    }
+    return message.type === 'signed-in' && post('session', { type: 'signed-in' });
+  }
+  function localSession(type) {
+    if (type !== 'signed-in' && type !== 'signed-out') return false;
+    // 새 웹의 직접 호출과 구 웹 호환 저장소 쓰기는 같은 동기 실행 중 한 번만 전달한다.
+    if (localChange === type) return true;
+    if (!sessionEvent({ scope: 'member', type: type })) return false;
+    localChange = type;
+    Promise.resolve().then(function () { localChange = null; });
+    return true;
+  }
+  function storedSession(value, local) {
+    if (typeof value !== 'string' || !value || value.length > 512) return;
+    var message = JSON.parse(value);
+    if (!message || message.scope !== 'member' || Object.keys(message).length !== 4 ||
+        typeof message.source !== 'string' || !/^[a-zA-Z0-9._-]{1,128}$/.test(message.source) ||
+        !Number.isSafeInteger(message.at) || message.at <= 0) return;
+    if (local) localSession(message.type);
+    else sessionEvent(message);
+  }
+  window.addEventListener('storage', function (event) {
+    if (!event.isTrusted || !acceptedSessionKey(event.key)) return;
+    try {
+      if (event.storageArea !== window.localStorage || new URL(event.url).origin !== config.origin) return;
+      storedSession(event.newValue, false);
+    } catch (_) { /* 접근할 수 없는 저장소나 잘못된 형식은 무시한다. */ }
+  });
+
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      var Receiver = window.BroadcastChannel;
+      var listener = new Receiver(sessionChannelName);
+      listener.onmessage = function (event) {
+        if (event.isTrusted) sessionEvent(event.data);
+      };
+      receiverReady = true;
+      // 원래 전송이 성공한 뒤 알린다. 다른 채널과 다른 탭의 처리는 그대로 둔다.
+      window.BroadcastChannel = new Proxy(Receiver, {
+        construct: function (Target, args, NewTarget) {
+          var sender = Reflect.construct(Target, args, NewTarget);
+          if (sender.name !== sessionChannelName) return sender;
+          var publish = sender.postMessage;
+          Object.defineProperty(sender, 'postMessage', {
+            configurable: true,
+            writable: true,
+            value: function (message) {
+              var result = Reflect.apply(publish, this, arguments);
+              if (this === sender && message && message.type === 'signed-out') {
+                try { sessionEvent(message); } catch (_) { /* 비동기 수신이 남아 있다 */ }
+              }
+              return result;
+            }
+          });
+          return sender;
+        }
+      });
+    } catch (_) { /* 채널 생성이 거부돼도 직접 호출 통로를 제공한다. */ }
+  }
+  if (!receiverReady && window.Storage) {
+    // 같은 문서에는 저장소 이벤트가 오지 않는다. 세션 알림 키 이외에는 관여하지 않는다.
+    try {
+      var storage = window.localStorage;
+      var put = window.Storage.prototype.setItem;
+      Object.defineProperty(window.Storage.prototype, 'setItem', {
+        value: function (key, value) {
+          var result = Reflect.apply(put, this, arguments);
+          if (this === storage && acceptedSessionKey(key)) {
+            try { storedSession(value, true); } catch (_) { /* 원래 쓰기 결과를 유지한다. */ }
+          }
+          return result;
+        }
+      });
+    } catch (_) { /* 저장소를 쓸 수 없는 환경은 직접 호출만 사용한다. */ }
   }
 
   Object.defineProperty(window, '__sairoShell', {
@@ -229,6 +345,18 @@ function (config) {
       save: save,
       closeDialog: closeDialog,
       openSettings: function () { return post('settings.open'); },
+      sessionConfirmed: function () {
+        if (this !== window.__sairoShell || arguments.length !== 0 || sentLogout) return false;
+        return post('session.confirmed');
+      },
+      sessionExpired: function () {
+        if (this !== window.__sairoShell || arguments.length !== 0 || sentLogout) return false;
+        return post('session.expired');
+      },
+      sessionChanged: function (type) {
+        if (this !== window.__sairoShell || arguments.length !== 1) return false;
+        return localSession(type);
+      },
     }),
   });
 

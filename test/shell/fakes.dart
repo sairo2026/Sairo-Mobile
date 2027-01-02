@@ -8,6 +8,7 @@ import 'package:sairo_mobile/shell/push_gateway.dart';
 import 'package:sairo_mobile/shell/shell_engine.dart';
 import 'package:sairo_mobile/shell/shell_native.dart';
 import 'package:sairo_mobile/shell/shell_screen.dart';
+import 'package:sairo_mobile/shell/url_policy.dart';
 
 const testOrigin = 'https://app.sairo.agency';
 
@@ -166,6 +167,9 @@ class FakePush implements PushGateway {
 
 /// 한 시험에서 쓰는 대역 묶음.
 class ShellBench {
+  ShellBench({this.policy});
+
+  final UrlPolicy? policy;
   final log = <String>[];
   final engines = <FakeEngine>[];
   late final native = FakeNative(log);
@@ -173,14 +177,19 @@ class ShellBench {
   final opener = FakeOpener();
   Object? createError;
 
+  /// 웹 화면을 만드는 데 걸리는 시간을 흉내 낸다.
+  Completer<void>? holdEngine;
+
   FakeEngine get engine => engines.last;
 
   late final services = ShellServices(
     webOrigin: Uri.parse(testOrigin),
+    policy: policy,
     native: native,
     opener: opener,
     push: push,
     createEngine: (events) async {
+      await holdEngine?.future;
       if (createError case final error?) throw error;
       final engine = FakeEngine(events, log, engines.length);
       engines.add(engine);

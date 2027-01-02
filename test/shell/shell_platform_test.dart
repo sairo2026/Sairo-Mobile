@@ -18,6 +18,8 @@ void main() {
       r'<package android:name="([^"]+)"',
     ).allMatches(manifest).map((match) => match[1]).toSet();
     expect(declared, appPackages);
+    expect(declared, {'com.kakao.talk'});
+    expect(paymentSchemes.any(isAllowedAppScheme), isFalse);
   });
 
   test('릴리스 설정은 평문 연결을 허용하지 않고 앱 링크는 정식 앱에만 있다', () {

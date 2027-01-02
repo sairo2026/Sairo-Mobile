@@ -20,7 +20,7 @@ env:
   FLUTTER_SUPPRESS_ANALYTICS: 'true'
   TEST_WEB_ORIGIN: https://trial.sairo.agency
   # 격리 시험용 Sairo-FE 커밋을 세 작업에서 동일하게 사용한다.
-  WEB_COMMIT: 24a3eb83e1253418aadb3f90d6fec994402c6063
+  WEB_COMMIT: c376ad7a02c2cfd7638535517f29c1c2369b8f8f
 
 jobs:
   analyze-and-test:

@@ -28,6 +28,8 @@ STAGES = (
 
 def scrub(text):
     text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    # A Dart class name says which tool step broke and cannot hold an account or device value.
+    text = re.sub(r"Instance of '(_?[A-Z][A-Za-z]{2,60})'", r"Instance of \1", text)
     text = re.sub(r"\b\w+://\S+|\S*[/\\\\@]\S*", "<path>", text)
     text = re.sub(r"\"[^\"]*\"|'[^']*'", "<value>", text)
     text = re.sub(r"\b[0-9a-fA-F]{8,}\b|\d+", "#", text)
@@ -55,6 +57,7 @@ def describe(lines, sources=""):
     stages = set()
     codes = set()
     expired = {}
+    kinds = {}
     for line in lines:
         if line.startswith("{"):
             try:
@@ -72,6 +75,10 @@ def describe(lines, sources=""):
                     if event.get("testID") in loading:
                         notes.extend(str(event.get("error", "")).splitlines())
                     expired.update(dict.fromkeys(waits(str(event.get("error", "")), sources)))
+                    # Only the class name that opens the error, never its message.
+                    kind = re.match(r"([A-Z][A-Za-z]{2,40}(?:Exception|Error|Failure))\b", str(event.get("error", "")))
+                    if kind:
+                        kinds[kind[1]] = None
                 elif event.get("type") == "print":
                     expired.update(dict.fromkeys(waits(str(event.get("message", "")), sources)))
                 elif event.get("type") == "testDone" and not event.get("hidden"):
@@ -84,7 +91,7 @@ def describe(lines, sources=""):
     summary = " ".join(
         ["Failure stage:", *found, f"(tests started={started}, finished={finished})", *sorted(codes)[:3]]
     )
-    summary = "\n".join([summary, *list(expired)[:6]])
+    summary = "\n".join([summary, *(f"Error type: {kind}" for kind in list(kinds)[:3]), *list(expired)[:6]])
     if started:
         return summary
     shown = list(dict.fromkeys(filter(None, map(scrub, notes))))[:8]
